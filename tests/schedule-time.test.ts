@@ -103,3 +103,9 @@ test("a target must be future and inside the four-digit years", () => {
   assert.throws(() => futureInstant(Number.NaN, now), code("time_out_of_range"));
   assert.throws(() => futureInstant(now + 1, Number.NaN), code("time_out_of_range"));
 });
+
+test("at accepts a JSON-encoded local calendar object and minute-resolution times", () => {
+  assert.equal(iso(parseAtInput('{"date": "2026-09-16", "time": "10:30:00", "time_zone": "Asia/Shanghai"}')), "2026-09-16T02:30:00.000Z");
+  assert.equal(iso(parseAtInput({ date: "2026-09-16", time: "10:30", time_zone: "Asia/Shanghai" })), "2026-09-16T02:30:00.000Z");
+  assert.throws(() => parseAtInput('{"date": "2026-09-16", "time": '), /not valid JSON/);
+});

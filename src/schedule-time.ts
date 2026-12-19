@@ -183,7 +183,8 @@ interface CalendarParts { year: number; month: number; day: number; hour: number
 
 const OFFSET_INSTANT = /^(?<year>\d{4})-(?<month>\d{2})-(?<day>\d{2})T(?<hour>\d{2}):(?<minute>\d{2}):(?<second>\d{2})(?:\.(?<fraction>\d{1,3}))?(?<zone>Z|(?<sign>[+-])(?<offsetHour>\d{2}):(?<offsetMinute>\d{2}))$/;
 const LOCAL_DATE = /^(?<year>\d{4})-(?<month>\d{2})-(?<day>\d{2})$/;
-const LOCAL_TIME = /^(?<hour>\d{2}):(?<minute>\d{2}):(?<second>\d{2})(?:\.(?<fraction>\d{1,3}))?$/;
+// Seconds are optional: models write "10:30" as often as "10:30:00".
+const LOCAL_TIME = /^(?<hour>\d{2}):(?<minute>\d{2})(?::(?<second>\d{2})(?:\.(?<fraction>\d{1,3}))?)?$/;
 
 const group = (groups: Record<string, string | undefined>, name: string): number => Number(groups[name]);
 const millis = (fraction: string | undefined): number => (fraction === undefined ? 0 : Number(fraction.padEnd(3, "0")));
@@ -203,7 +204,7 @@ function calendarWall(parts: CalendarParts, message: string): number {
 function partsOf(date: Record<string, string | undefined>, time: Record<string, string | undefined>): CalendarParts {
   return {
     year: group(date, "year"), month: group(date, "month"), day: group(date, "day"),
-    hour: group(time, "hour"), minute: group(time, "minute"), second: group(time, "second"), millisecond: millis(time["fraction"]),
+    hour: group(time, "hour"), minute: group(time, "minute"), second: time["second"] === undefined ? 0 : group(time, "second"), millisecond: millis(time["fraction"]),
   };
 }
 
@@ -225,7 +226,7 @@ function parseLocalAt(value: Record<string, unknown>): number {
   if (typeof value["time_zone"] !== "string") throw new ScheduleInputError("invalid_time_zone", "time_zone must be a string.");
   const date = LOCAL_DATE.exec(value["date"])?.groups;
   const time = LOCAL_TIME.exec(value["time"])?.groups;
-  if (date === undefined || time === undefined) throw badAt("Local at requires date YYYY-MM-DD and time HH:mm:ss with optional one-to-three digit milliseconds.");
+  if (date === undefined || time === undefined) throw badAt("Local at requires date YYYY-MM-DD and time HH:mm or HH:mm:ss with optional one-to-three digit milliseconds.");
   const zone = canonicalizeTimeZone(value["time_zone"]);
   const instant = localInstant(calendarWall(partsOf(date, time), "The local at value must be a real ISO calendar date and time."), zone);
   if (instant === undefined) throw badAt("The local at time does not exist in the selected time zone.");
@@ -234,7 +235,15 @@ function parseLocalAt(value: Record<string, unknown>): number {
 
 /** An absolute selector as epoch milliseconds; it need not be in the future. */
 export function parseAtInput(at: unknown): number {
-  if (typeof at === "string") return parseOffsetInstant(at);
+  if (typeof at === "string") {
+    // Models often serialize the local calendar object to a JSON string; accept it as that object.
+    if (at.trim().startsWith("{")) {
+      let parsed: unknown;
+      try { parsed = JSON.parse(at); } catch { throw badAt("at looks like a JSON object but is not valid JSON; pass the local calendar object itself, or an explicit-offset instant string."); }
+      return parseLocalAt(parsed as Record<string, unknown>);
+    }
+    return parseOffsetInstant(at);
+  }
   if (typeof at === "object" && at !== null && !Array.isArray(at)) return parseLocalAt(at as Record<string, unknown>);
   throw badAt("at must be an explicit-offset string or local calendar object.");
 }
