@@ -127,6 +127,10 @@ export class JobRegistry {
     if (opts?.wait && job.snap.status === "running") {
       job.awaited = true;
       await this.waitForSettle(job, Math.min(opts.timeoutMs ?? 30_000, 600_000), opts.signal);
+      // A caller that stopped waiting while the job still runs (a foreground command
+      // promoted past its timeout, or a job_output wait that ran out) no longer holds
+      // the result, so the settle notice must reach the model when the job ends.
+      if (job.snap.status === "running" && !opts.signal?.aborted) job.awaited = false;
     }
     let text = job.ring.readNew();
     if (job.snap.status !== "running" && job.snap.result !== undefined && !job.resultDelivered) {

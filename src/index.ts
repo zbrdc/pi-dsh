@@ -56,6 +56,8 @@ interface Config {
   maxTeamMembers: number; maxTeamTasks: number;
   /** SIGTERM-to-SIGKILL grace for a cancelled shell job, so it can clean up. */
   jobKillGraceMs: number;
+  /** When above zero, a background job's completion notice carries the last N characters of its output (0 = notice only). */
+  jobNoticeTailChars?: number;
   /** PTC resource limits (dsh ptc-runtime-node maxOutputBytes, maxPendingCalls, maxMessageBytes). */
   ptcMaxOutputBytes?: number; ptcMaxPendingCalls?: number; ptcMaxMessageBytes?: number; ptcGraceMs?: number;
   /** Workflow script caps (dsh workflow-ptc maxTotalAgents, maxItemsPerCall). */
@@ -587,7 +589,16 @@ function install(pi: any, options: PiDshOptions) {
   jobs.onSettle = (snap, info) => {
     refreshUI();
     if (info.owner !== owner || info.awaited || info.killRequested) return;
-    notify(`background job ${snap.id} (${snap.kind}: ${snap.label}) finished [status: ${snap.status}${snap.detail ? ` (${snap.detail})` : ""}]. Read its output with job_output.`, "pi-dsh/job-complete");
+    // The exit code and an optional output tail let the model judge the result without a
+    // job_output round trip; the durable files are the same ones the job itself wrote.
+    let exit = "";
+    if (snap.exitFile) { try { const code = readFileSync(snap.exitFile, "utf8").trim(); if (code) exit = `, exit code ${code}`; } catch { /* not written (killed or failed wrapper) */ } }
+    let tail = "";
+    const keep = config.jobNoticeTailChars ?? 0;
+    if (keep > 0 && snap.outFile) {
+      try { const body = readFileSync(snap.outFile, "utf8"); if (body) tail = `\nLast ${Math.min(keep, body.length)} characters of output:\n${body.slice(-keep)}`; } catch { /* not written */ }
+    }
+    notify(`background job ${snap.id} (${snap.kind}: ${snap.label}) finished [status: ${snap.status}${snap.detail ? ` (${snap.detail})` : ""}${exit}]. Read its output with job_output.${tail}`, "pi-dsh/job-complete");
   };
   pi.registerTool({
     name: "job_output", label: "Job output", description: "Read a background job's output since the previous read. wait=true blocks up to timeout_ms (capped) and leaves a running job alive.",
@@ -659,7 +670,8 @@ function install(pi: any, options: PiDshOptions) {
     promptSnippet: "Run a bash command (job-aware)",
     parameters: Type.Object({
       command: Type.String(), description: Type.Optional(Type.String()),
-      timeout: Type.Optional(Type.Number()), workdir: Type.Optional(Type.String()),
+      timeout: Type.Optional(Type.Number({ description: "Seconds this call waits before an unfinished command is promoted to its background job. Default 120, capped at 600. Pass seconds, not milliseconds (job_output's timeout_ms is the exception)." })),
+      workdir: Type.Optional(Type.String()),
       run_in_background: Type.Optional(Type.Boolean()),
       sandbox_permissions: Type.Optional(Type.Union([Type.Literal("read-only"), Type.Literal("workspace-write"), Type.Literal("danger-full-access")])),
       justification: Type.Optional(Type.String()),

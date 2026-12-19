@@ -105,3 +105,14 @@ test("a durable job keeps a here-document terminator that ends the command", asy
   assert.equal(output, "hello from the here-document\n");
   assert.doesNotMatch(output, /delimited by end-of-file|syntax error/);
 });
+
+test("a job that outlives its foreground wait still announces completion", async () => {
+  const registry = new JobRegistry();
+  const settled: string[] = [];
+  registry.onSettle = (snap, info) => { settled.push(`${snap.id}:${snap.status}:awaited=${info.awaited}`); };
+  const id = registry.start({ kind: "bash", label: "slow", owner: "o", run: async () => { await sleep(250); } });
+  const first = await registry.output(id, "o", { wait: true, timeoutMs: 50 });
+  assert.equal(first.job.status, "running", "the wait gave up while the job ran");
+  await sleep(400);
+  assert.deepEqual(settled, [`${id}:completed:awaited=false`], "the settle notice must fire for a job nobody is waiting on");
+});

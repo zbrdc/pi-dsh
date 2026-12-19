@@ -35,3 +35,22 @@ test("a command the shell rejects before running is an error result, not a clean
   assert.match(body, /syntax error/);
   assert.doesNotMatch(body, /SHOULD_NOT_PRINT/);
 });
+
+test("a promoted foreground command announces its completion with the exit code and an output tail", async (t) => {
+  const h = await createHarness({ config: { jobNoticeTailChars: 200 } });
+  t.after(() => h.dispose());
+  h.faux.setResponses([
+    fauxAssistantMessage([fauxToolCall("bash", { command: "sleep 1.2; echo late-output", description: "outlives its timeout", timeout: 1 })]),
+    fauxAssistantMessage("still waiting"), // answers the promotion result before the job ends
+    fauxAssistantMessage("collected"), // woken by the completion notice
+  ]);
+  await h.session.prompt("run the slow command");
+  await h.waitForCalls(3, 10_000);
+  await h.settled();
+  const promoted = h.events.find((e) => e.type === "tool_execution_end");
+  assert.match(JSON.stringify(promoted?.result), /still running as background job/);
+  // Notices reach the model as one coalesced message, so read both the batch and the single-notice type.
+  const notice = ["pi-dsh/notices", "pi-dsh/job-complete"].flatMap((type) => h.customMessages(type)).join("\n");
+  assert.match(notice, /finished \[status: completed, exit code 0\]/);
+  assert.match(notice, /late-output/, "the notice carries the output tail when configured");
+});
