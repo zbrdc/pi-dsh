@@ -1,6 +1,6 @@
 /** Unified background-job registry (dsh ctx.jobs): one registry for bash, PTY sends,
  * subagent activations, and workflow runs. Process-local, as in dsh jobs-local. */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { OutputRing } from "./core.ts";
 
@@ -165,4 +165,23 @@ export class JobRegistry {
     for (const job of running) { job.killReason = "session ended"; job.cancel(); }
     await Promise.allSettled(running.map((j) => j.done));
   }
+}
+
+/** Delete regular files under `dir` (two levels: the registry keeps one directory per owner) whose mtime is older than `cutoffMs`; returns how many were removed. */
+export function sweepJobFiles(dir: string, cutoffMs: number): number {
+  let removed = 0;
+  const visit = (current: string, depth: number) => {
+    let entries;
+    try { entries = readdirSync(current, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) {
+      const full = join(current, entry.name);
+      if (entry.isDirectory()) { if (depth < 2) visit(full, depth + 1); continue; }
+      if (!entry.isFile()) continue;
+      try {
+        if (statSync(full).mtimeMs < cutoffMs) { unlinkSync(full); removed++; }
+      } catch { /* removed concurrently or unreadable: skip */ }
+    }
+  };
+  visit(dir, 0);
+  return removed;
 }

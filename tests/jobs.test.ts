@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { JobRegistry } from "../src/jobs.ts";
+import { JobRegistry, sweepJobFiles } from "../src/jobs.ts";
 import { runShellJob } from "../src/terminal.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "pi-dsh-jobs-"));
@@ -115,4 +115,18 @@ test("a job that outlives its foreground wait still announces completion", async
   assert.equal(first.job.status, "running", "the wait gave up while the job ran");
   await sleep(400);
   assert.deepEqual(settled, [`${id}:completed:awaited=false`], "the settle notice must fire for a job nobody is waiting on");
+});
+
+test("the retention sweep removes only job files older than the cutoff, one owner directory deep", () => {
+  const root = mkdtempSync(join(scratch, "sweep-"));
+  const old = new Date(Date.now() - 10 * 86_400_000);
+  writeFileSync(join(root, "bash-1.out"), "old"); utimesSync(join(root, "bash-1.out"), old, old);
+  writeFileSync(join(root, "bash-2.out"), "new");
+  mkdirSync(join(root, "owner-1"));
+  writeFileSync(join(root, "owner-1", "bash-3.log"), "old"); utimesSync(join(root, "owner-1", "bash-3.log"), old, old);
+  writeFileSync(join(root, "owner-1", "bash-4.json"), "new");
+  const removed = sweepJobFiles(root, Date.now() - 7 * 86_400_000);
+  assert.equal(removed, 2);
+  assert.deepEqual(readdirSync(root).sort(), ["bash-2.out", "owner-1"]);
+  assert.deepEqual(readdirSync(join(root, "owner-1")), ["bash-4.json"]);
 });

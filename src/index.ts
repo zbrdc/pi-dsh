@@ -12,7 +12,7 @@ import {
   resolveToolTimeoutMs, timeoutFieldCaps, fuseSignal, ToolWatchdog, parseOutputSchema,
   SANDBOX_ORDER, type TodoItem, type Goal, type RoundIdentity, type SandboxMode,
 } from "./core.ts";
-import { JobRegistry } from "./jobs.ts";
+import { JobRegistry, sweepJobFiles } from "./jobs.ts";
 import { TerminalRegistry, PersistentBash, runShellJob } from "./terminal.ts";
 import { NodePtcProvider, MossbedProvider, PythonPtcProvider, ptcLimitsFrom, type PtcBindings } from "./ptc.ts";
 import { workflowLimitsFrom, workflowProgram, workflowSyncTimeoutFrom } from "./workflow.ts";
@@ -58,6 +58,8 @@ interface Config {
   jobKillGraceMs: number;
   /** When above zero, a background job's completion notice carries the last N characters of its output (0 = notice only). */
   jobNoticeTailChars?: number;
+  /** At session start, delete durable job files (workspace .pi-dsh/jobs and the registry's snapshot dir) older than this many days; 0 = keep forever. */
+  jobRetentionDays?: number;
   /** Block tool calls beyond this many within one assistant message (nested sub-calls excluded); 0 = unlimited. */
   maxToolCallsPerMessage?: number;
   /** Re-hash observed files after the agent's own bash job settles, so its formatter, sed, or git steps do not read as external staleness. */
@@ -294,6 +296,13 @@ function install(pi: any, options: PiDshOptions) {
   pi.on("session_start", async (_e: any, ctx: any) => {
     restore(ctx);
     for (const message of externalErrors) safeNotify(ctx, `pi-dsh: ${message}`, "warning");
+    const retentionDays = config.jobRetentionDays ?? 0;
+    if (retentionDays > 0) {
+      // Durable output/exit and snapshot files accumulate per bash call; nothing else reclaims them.
+      const cutoff = Date.now() - retentionDays * 86_400_000;
+      const removed = sweepJobFiles(join(ctx.cwd ?? "", ".pi-dsh", "jobs"), cutoff) + sweepJobFiles(piDshDir("jobs"), cutoff);
+      if (removed > 0) safeNotify(ctx, `pi-dsh: removed ${removed} job files older than ${retentionDays} day(s).`, "info");
+    }
   });
   pi.on("session_tree", async (_e: any, ctx: any) => restore(ctx));
   pi.on("session_compact", async (_e: any, ctx: any) => {
