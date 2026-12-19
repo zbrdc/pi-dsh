@@ -32,7 +32,7 @@ test("a command the shell rejects before running is an error result, not a clean
   assert.equal(result?.isError, true, "no exit file means the command never ran");
   const body = JSON.stringify(result?.result);
   assert.match(body, /exit file not written/);
-  assert.match(body, /syntax error/);
+  assert.match(body, /unexpected end of file|near unexpected token/, "bash's own diagnosis reaches the result");
   assert.doesNotMatch(body, /SHOULD_NOT_PRINT/);
 });
 
@@ -40,7 +40,7 @@ test("a promoted foreground command announces its completion with the exit code 
   const h = await createHarness({ config: { jobNoticeTailChars: 200 } });
   t.after(() => h.dispose());
   h.faux.setResponses([
-    fauxAssistantMessage([fauxToolCall("bash", { command: "sleep 1.2; echo late-output", description: "outlives its timeout", timeout: 1 })]),
+    fauxAssistantMessage([fauxToolCall("bash", { command: "sleep 3; echo late-output", description: "outlives its timeout", timeout: 1 })]),
     fauxAssistantMessage("still waiting"), // answers the promotion result before the job ends
     fauxAssistantMessage("collected"), // woken by the completion notice
   ]);

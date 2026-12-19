@@ -1,6 +1,6 @@
 /** Unified background-job registry (dsh ctx.jobs): one registry for bash, PTY sends,
  * subagent activations, and workflow runs. Process-local, as in dsh jobs-local. */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync, type Dirent } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, statSync, unlinkSync, writeFileSync, type Dirent } from "node:fs";
 import { join } from "node:path";
 import { OutputRing } from "./core.ts";
 
@@ -130,6 +130,9 @@ export class JobRegistry {
       // A caller that stopped waiting while the job still runs (a foreground command
       // promoted past its timeout, or a job_output wait that ran out) no longer holds
       // the result, so the settle notice must reach the model when the job ends.
+      // The aborted case stays awaited because the one caller that aborts a wait (the bash tool)
+      // kills the job next and a kill suppresses the notice anyway; a caller that aborts a wait
+      // without killing must release the job itself.
       if (job.snap.status === "running" && !opts.signal?.aborted) job.awaited = false;
     }
     let text = job.ring.readNew();
@@ -165,6 +168,24 @@ export class JobRegistry {
     for (const job of running) { job.killReason = "session ended"; job.cancel(); }
     await Promise.allSettled(running.map((j) => j.done));
   }
+}
+
+/** The last `maxChars` characters of a UTF-8 file, reading only its end; "" when it is absent or empty. */
+export function readTail(path: string, maxChars: number): string {
+  if (maxChars <= 0) return "";
+  let fd: number | undefined;
+  try {
+    const { size } = statSync(path);
+    if (size === 0) return "";
+    const wanted = Math.min(size, maxChars * 4);
+    const buf = Buffer.alloc(wanted);
+    fd = openSync(path, "r");
+    const n = readSync(fd, buf, 0, wanted, size - wanted);
+    // A read that starts inside a multi-byte character begins with continuation bytes; drop them.
+    let start = 0;
+    while (start < n && (buf[start] & 0xc0) === 0x80) start++;
+    return buf.subarray(start, n).toString("utf8").slice(-maxChars);
+  } catch { return ""; } finally { if (fd !== undefined) closeSync(fd); }
 }
 
 const JOB_FILE = /\.(json|log|out|exit)$/;

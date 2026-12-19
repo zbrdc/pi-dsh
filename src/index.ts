@@ -12,7 +12,7 @@ import {
   resolveToolTimeoutMs, timeoutFieldCaps, fuseSignal, ToolWatchdog, parseOutputSchema,
   SANDBOX_ORDER, type TodoItem, type Goal, type RoundIdentity, type SandboxMode,
 } from "./core.ts";
-import { JobRegistry, sweepJobFiles } from "./jobs.ts";
+import { JobRegistry, readTail, sweepJobFiles } from "./jobs.ts";
 import { TerminalRegistry, PersistentBash, runShellJob } from "./terminal.ts";
 import { NodePtcProvider, MossbedProvider, PythonPtcProvider, ptcLimitsFrom, type PtcBindings } from "./ptc.ts";
 import { workflowLimitsFrom, workflowProgram, workflowSyncTimeoutFrom } from "./workflow.ts";
@@ -76,6 +76,9 @@ interface Config {
   /** Reminders (dsh schedule): adds schedule_create/list/update/delete and /schedule. Off removes the four tool schemas from every request. */
   schedule: boolean; scheduleHistoryDays?: number; scheduleHistoryRecords?: number;
 }
+/** Upper bound on `jobNoticeTailChars`: a notice is persisted with the session log and delivered in one request. */
+const NOTICE_TAIL_MAX_CHARS = 64 * 1024;
+
 function loadConfig(): Config {
   const defaults: Config = {
     allowParallelInProgress: true, spillMaxInlineTokens: 12500, pruneAtContextPercent: 60, pruneThresholdChars: 400_000,
@@ -622,21 +625,19 @@ function install(pi: any, options: PiDshOptions) {
   // ---- Jobs + bash ----
   jobs.onSettle = (snap, info) => {
     refreshUI();
-    if (info.owner !== owner || info.awaited || info.killRequested) {
-      if (info.owner === owner && config.fsReobserveAfterOwnJobs && snap.kind === "bash" && snap.status !== "killed") void reobserveAll();
-      return;
-    }
+    if (info.owner === owner && config.fsReobserveAfterOwnJobs && snap.kind === "bash" && snap.status !== "killed") void reobserveAll();
+    if (info.owner !== owner || info.awaited || info.killRequested) return;
     // The exit code and an optional output tail let the model judge the result without a
     // job_output round trip; the durable files are the same ones the job itself wrote.
     let exit = "";
     if (snap.exitFile) { try { const code = readFileSync(snap.exitFile, "utf8").trim(); if (code) exit = `, exit code ${code}`; } catch { /* not written (killed or failed wrapper) */ } }
     let tail = "";
-    const keep = config.jobNoticeTailChars ?? 0;
+    const keep = Math.min(config.jobNoticeTailChars ?? 0, NOTICE_TAIL_MAX_CHARS);
     if (keep > 0 && snap.outFile) {
-      try { const body = readFileSync(snap.outFile, "utf8"); if (body) tail = `\nLast ${Math.min(keep, body.length)} characters of output:\n${body.slice(-keep)}`; } catch { /* not written */ }
+      const body = readTail(snap.outFile, keep); // only the end of an unbounded .out is read, never the whole file
+      if (body) tail = `\nLast ${keep} characters of output:\n${body}`;
     }
     notify(`background job ${snap.id} (${snap.kind}: ${snap.label}) finished [status: ${snap.status}${snap.detail ? ` (${snap.detail})` : ""}${exit}]. Read its output with job_output.${tail}`, "pi-dsh/job-complete");
-    if (config.fsReobserveAfterOwnJobs && snap.kind === "bash" && snap.status !== "killed") void reobserveAll();
   };
   pi.registerTool({
     name: "job_output", label: "Job output", description: "Read a background job's output since the previous read. wait=true blocks up to timeout_ms (capped) and leaves a running job alive.",
@@ -693,7 +694,7 @@ function install(pi: any, options: PiDshOptions) {
           // reached its own exit-code write (the shell rejected the script), and a
           // default of "0" would report a failed command as a clean success.
           if (h.signal.aborted) return {};
-          throw new Error("exit file not written: the shell never reached the exit-code write (syntax error or parse failure), so the command did not run as written");
+          throw new Error("exit file not written: the shell exited without recording an exit status. Usually it rejected the whole command before running anything (a syntax error; its message is in the output above); it can also have died mid-run (out-of-memory kill, SIGKILL, full disk), so treat the output above as partial evidence and check before re-running.");
         }
         if (code !== "0") h.append(`\n[exit code: ${code}]\n`);
         return {};
@@ -704,7 +705,7 @@ function install(pi: any, options: PiDshOptions) {
   };
   pi.registerTool({
     name: "bash", label: "Bash (pi-dsh)",
-    description: "Run a Bash command in a fresh shell. State does not persist; pass workdir instead of cd. With run_in_background, returns a job id at once. A foreground command that outlives timeout is promoted to its background job (same id); collect it with job_output. Verify the resolved absolute target path before any delete or move, and guard variables in such paths with ${VAR:?}.",
+    description: "Run a Bash command in a fresh shell. State does not persist; pass workdir instead of cd. With run_in_background, returns a job id at once and announces completion when the job ends. A foreground command that outlives timeout is promoted to its background job (same id); collect it with job_output. Verify the resolved absolute target path before any delete or move, and guard variables in such paths with ${VAR:?}.",
     promptSnippet: "Run a bash command (job-aware)",
     parameters: Type.Object({
       command: Type.String(), description: Type.Optional(Type.String()),
@@ -830,15 +831,21 @@ function install(pi: any, options: PiDshOptions) {
   if (pwshBin) {
     pi.registerTool({
       name: "pwsh", label: "PowerShell",
-      description: "Run a PowerShell command in a fresh process with native paths and $env: variables. Job-aware like bash.",
-      parameters: Type.Object({ command: Type.String(), description: Type.Optional(Type.String()), timeout: Type.Optional(Type.Number()), workdir: Type.Optional(Type.String()), run_in_background: Type.Optional(Type.Boolean()) }),
+      description: "Run a PowerShell command in a fresh process with native paths and $env: variables. Job-aware like bash: with run_in_background it returns a job id at once and announces completion; a command that outlives timeout is promoted; a command the shell rejected is an error result.",
+      parameters: Type.Object({
+        command: Type.String(), description: Type.Optional(Type.String()),
+        timeout: Type.Optional(Type.Number({ description: "Seconds this call waits before an unfinished command is promoted to its background job. Default 120, capped at 600. Pass seconds, not milliseconds." })),
+        workdir: Type.Optional(Type.String()), run_in_background: Type.Optional(Type.Boolean()),
+      }),
       async execute(_id: string, p: any, _s: unknown, _u: unknown, ctx: any) {
         remember(ctx);
         const cwd = p.workdir ? resolvePath(ctx, p.workdir) : ctx.cwd;
         const jobId = startBashJob(p.command, cwd, p.description ?? "", config.sandboxMode, pwshBin);
         if (p.run_in_background) return text(`started background job ${jobId}`);
         const r = await jobs.output(jobId, owner, { wait: true, timeoutMs: Math.min(Math.max(1, (p.timeout ?? 120)) * 1000, 600_000) });
-        return text(r.job.status === "running" ? `${r.text}\n[still running as job ${jobId}]` : r.text.replace(/\n\[status: \w+\]$/, ""));
+        if (r.job.status === "running") return text(`${r.text}\n[still running as job ${jobId}]`);
+        const body = r.text.replace(/\n\[status: \w+\]$/, "");
+        return r.job.status === "failed" ? errText(body) : text(body); // same mapping as bash: no exit code recorded is not a success
       },
     });
     pi.registerTool({

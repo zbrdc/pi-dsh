@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { JobRegistry, sweepJobFiles } from "../src/jobs.ts";
+import { JobRegistry, readTail, sweepJobFiles } from "../src/jobs.ts";
 import { runShellJob } from "../src/terminal.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "pi-dsh-jobs-"));
@@ -106,14 +106,30 @@ test("a durable job keeps a here-document terminator that ends the command", asy
   assert.doesNotMatch(output, /delimited by end-of-file|syntax error/);
 });
 
+test("the wrapper keeps a trailing newline and a trailing comment intact", async () => {
+  const cases: Array<{ name: string; command: string; output: string }> = [
+    { name: "terminator then newline", command: "cat <<'EOF'\nhello\nEOF\n", output: "hello\n" },
+    { name: "line comment", command: "echo hi # note", output: "hi\n" },
+  ];
+  for (const c of cases) {
+    const outFile = join(scratch, `shape-${Math.random().toString(36).slice(2, 8)}.out`);
+    const exitFile = `${outFile}.exit`;
+    writeFileSync(outFile, ""); writeFileSync(exitFile, "");
+    const { exitCode } = await runShellJob({ command: c.command, cwd: scratch, signal: new AbortController().signal, append: () => undefined, outFile, exitFile });
+    assert.equal(exitCode, 0, c.name);
+    assert.equal(readFileSync(exitFile, "utf8"), "0", `${c.name}: exit file`);
+    assert.equal(readFileSync(outFile, "utf8"), c.output, c.name);
+  }
+});
+
 test("a job that outlives its foreground wait still announces completion", async () => {
   const registry = new JobRegistry();
   const settled: string[] = [];
   registry.onSettle = (snap, info) => { settled.push(`${snap.id}:${snap.status}:awaited=${info.awaited}`); };
-  const id = registry.start({ kind: "bash", label: "slow", owner: "o", run: async () => { await sleep(250); } });
+  const id = registry.start({ kind: "bash", label: "slow", owner: "o", run: async () => { await sleep(1000); } });
   const first = await registry.output(id, "o", { wait: true, timeoutMs: 50 });
   assert.equal(first.job.status, "running", "the wait gave up while the job ran");
-  await sleep(400);
+  await sleep(2000);
   assert.deepEqual(settled, [`${id}:completed:awaited=false`], "the settle notice must fire for a job nobody is waiting on");
 });
 
@@ -168,4 +184,15 @@ test("the sweep ages snapshots by finishedAt, keeps running jobs whole, and take
   assert.equal(removed, 3, "the old snapshot and its out/exit pair");
   assert.deepEqual(readdirSync(root).sort(), ["bash-new.json", "bash-new.log", "bash-run.json", "bash-run.log"]);
   assert.deepEqual(readdirSync(jobsDir).sort(), ["bash-run.out"]);
+});
+
+test("readTail returns only the end of a file and drops a partial leading character", () => {
+  const file = join(scratch, "tail.txt");
+  writeFileSync(file, "x".repeat(100_000) + "é-终");
+  assert.equal(readTail(file, 4), "xé-终");
+  assert.equal(readTail(file, 100_000_000), "x".repeat(100_000) + "é-终");
+  writeFileSync(file, "");
+  assert.equal(readTail(file, 10), "");
+  assert.equal(readTail(join(scratch, "absent.txt"), 10), "");
+  assert.equal(readTail(file, 0), "");
 });
