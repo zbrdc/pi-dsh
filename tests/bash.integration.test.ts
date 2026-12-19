@@ -60,12 +60,14 @@ test("a message that exceeds the per-message tool-call budget has the surplus ca
   t.after(() => h.dispose());
   h.faux.setResponses([
     fauxAssistantMessage([1, 2, 3, 4].map((i) => fauxToolCall("bash", { command: `echo n${i}` }))),
+    fauxAssistantMessage([5, 6].map((i) => fauxToolCall("bash", { command: `echo n${i}` }))), // a new assistant message: budget resets
     fauxAssistantMessage("done"),
   ]);
-  await h.session.prompt("run four");
+  await h.session.prompt("run six");
   const results = h.events.filter((e) => e.type === "message_end" && e.message?.role === "toolResult").map((e) => e.message);
-  assert.equal(results.length, 4);
-  assert.deepEqual(results.map((r) => r.isError), [false, false, true, true]);
+  assert.equal(results.length, 6);
+  assert.deepEqual(results.map((r) => r.isError), [false, false, true, true, false, false], "the budget is per assistant message");
   assert.match(JSON.stringify(results[2].content), /TOOL_CALL_BUDGET/);
   assert.match(JSON.stringify(results[0].content), /n1/);
+  assert.match(JSON.stringify(results[5].content), /n6/);
 });
