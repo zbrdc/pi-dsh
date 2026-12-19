@@ -574,4 +574,8 @@ test("standing-rule caps follow the configured limits and default to the DSH val
   assert.throws(() => validateRules(many), /at most 20 standing rules \(config: maxRules\)/);
   assert.equal(validateRules(["x".repeat(500)], { maxRuleChars: 600 }).length, 1);
   assert.throws(() => validateRules(["x".repeat(500)]), /exceeds 400 characters \(config: maxRuleChars\)/);
+  // Like the other configurable limits: only a positive safe integer is honoured.
+  assert.throws(() => validateRules(many, { maxRules: 0, maxRuleChars: -1 }), /at most 20 standing rules/);
+  assert.throws(() => validateRules(many, { maxRules: "40" as unknown as number }), /at most 20 standing rules/, "a non-numeric JSON value is not a limit");
+  assert.throws(() => validateRules(many, { maxRules: 2.5 }), /at most 20 standing rules/);
 });

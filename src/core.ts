@@ -30,8 +30,10 @@ export const MAX_RULE_CHARS = 400;
 /** Validate a whole-list standing-rules replacement: trimmed, deduplicated, bounded. */
 export interface RuleLimits { maxRules?: number; maxRuleChars?: number }
 export function validateRules(raw: unknown, limits: RuleLimits = {}): string[] {
-  const maxRules = limits.maxRules ?? MAX_RULES;
-  const maxRuleChars = limits.maxRuleChars ?? MAX_RULE_CHARS;
+  // Same acceptance as the other configurable limits: a positive safe integer, else the previous fixed cap.
+  const pick = (value: unknown, fallback: number) => (Number.isSafeInteger(value) && (value as number) > 0 ? (value as number) : fallback);
+  const maxRules = pick(limits.maxRules, MAX_RULES);
+  const maxRuleChars = pick(limits.maxRuleChars, MAX_RULE_CHARS);
   if (!Array.isArray(raw)) throw new Error("rules must be an array of strings");
   const out: string[] = [];
   for (const item of raw) {
