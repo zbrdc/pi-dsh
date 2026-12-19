@@ -42,6 +42,10 @@ A reminder only fires while Pi is running its session, because pi-dsh has no bac
 
 Sandbox: `sandboxMode` is the standing mode for `bash`, Node `run_code`, and subagent children's `bash` — `read-only` (root read-only), `workspace-write`, or `danger-full-access` (default, matching stock pi). A call may request a wider mode per call with `sandbox_permissions` plus a `justification`; widening requires interactive approval and is denied headless. Restricted modes require bubblewrap (or a custom bwrap-compatible runner via `sandboxRunnerCommand`), are functionally probed once, and fail closed without a usable runner. DSH's SSH and Windows-ACL sandboxes are not applicable here: pi-dsh has no SSH transport to confine, and it is Linux-only (see `dsh-compat.json`).
 
+Bash jobs: the `bash` tool's `timeout` is in **seconds** (default 120, capped at 600; `job_output`'s `timeout_ms` is the exception). A foreground command that outlives it is promoted to its background job and, when that job ends, its completion notice carries the exit code (and, with `jobNoticeTailChars` above zero, the last N characters of output), so a promoted result is never silently lost. Every bash call writes a `.out`/`.exit` pair under `<workspace>/.pi-dsh/jobs/` and a snapshot under `~/.pi/agent/pi-dsh/jobs/`; set `jobRetentionDays` to have session start delete files older than that. Here-documents may end the command with or without a trailing newline; a command the shell rejects before running comes back as an error result, never as a clean success.
+
+Session-error hardening (opt-in until qualified): `maxToolCallsPerMessage` blocks the surplus tool calls of a runaway assistant message with `TOOL_CALL_BUDGET`; `fsReobserveAfterOwnJobs` re-hashes read files after the agent's own bash job so its formatter, `sed`, or `git` steps stop tripping `FS_STALE_VERSION`; `maxRules`/`maxRuleChars` raise the standing-rule caps of `rules_write` (DSH defaults 20 and 400).
+
 Tool deadlines (DSH timeout-policy): set `toolTimeoutMs` per tool (and/or `defaultToolTimeoutMs`) in milliseconds. Nested calls through `run_code` get a real fused `AbortSignal` deadline. Top-level model-issued calls are watched: on deadline the turn is aborted (`toolTimeoutAction: "abort"`, default) or only announced (`"notify"`), and the result is stamped `TOOL_TIMEOUT` either way. Timeout-shaped inputs (`timeout`, `timeout_ms`, …) are capped at 600 s on every tool regardless. Tools with no configured limit are otherwise untouched.
 
 PTY sessions use node-pty when `@lydell/node-pty` loads (resize and TUI input work), else util-linux `script` (no resize). Durable terminals use tmux (`resize-window`, `send-keys`, `pipe-pane` transcript).
@@ -109,6 +113,12 @@ Optional config at `~/.pi/agent/pi-dsh.json` (under `$PI_CODING_AGENT_DIR` when 
   "maxTeamMembers": 16,
   "maxTeamTasks": 256,
   "jobKillGraceMs": 3000,
+  "jobNoticeTailChars": 0,
+  "jobRetentionDays": 0,
+  "maxToolCallsPerMessage": 0,
+  "fsReobserveAfterOwnJobs": false,
+  "maxRules": null,
+  "maxRuleChars": null,
   "ptcGraceMs": 3000,
   "ptcMaxOutputBytes": 67108864,
   "ptcMaxPendingCalls": 128,

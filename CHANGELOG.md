@@ -2,6 +2,17 @@
 
 All notable changes to pi-dsh will be documented in this file.
 
+## Unreleased
+
+- **Bash fix:** the durable job wrapper put its closing parenthesis on the command's last line, so a command ending with a here-document terminator (emitted without a trailing newline, as models do) lost the terminator; bash reported "here-document delimited by end-of-file" and "syntax error: unexpected end of file" and nothing ran (1,540 failed commands in 117 of 208 sessions, 2026-10-19 to 2026-12-18). The parenthesis now starts its own line.
+- **Bash fix:** a missing exit file was read as exit code 0, so a command that never ran looked like a clean success with no `[exit code: N]` marker. The job now settles as failed with the reason in its output and the tool returns an error result.
+- **Jobs fix:** a foreground wait marked a job awaited and the settle notice skipped awaited jobs, so a command promoted past its timeout never announced completion (202 of 203 never-read promoted jobs had no notice). A wait that gives up now releases the job; the notice carries the exit code and, with `jobNoticeTailChars`, an output tail. The `bash` schema states that `timeout` is seconds capped at 600 (42% of calls passed millisecond values).
+- **Schedule fix:** `at` accepts the local calendar object as a JSON-encoded string and `HH:mm` without seconds (69 of 75 failed `schedule_create` calls).
+- `maxToolCallsPerMessage` (default 0): blocks tool calls beyond the budget within one assistant message with `TOOL_CALL_BUDGET`, after a 301-call runaway message.
+- `fsReobserveAfterOwnJobs` (default false): re-hashes observed files after the agent's own bash job settles, so only external changes trip `FS_STALE_VERSION` (1,985 blocks).
+- `maxRules` / `maxRuleChars`: configurable `rules_write` caps (defaults unchanged at 20 and 400; 33% of `rules_write` calls failed on them).
+- `jobRetentionDays` (default 0): session start deletes durable job and snapshot files older than N days (294,410 files / 1.6 GB had accumulated under one workspace).
+
 ## 0.5.0 - 2026-10-23
 
 - Schedule (dsh schedule, tool-schedule): `schedule_create`, `schedule_list`, `schedule_update`, `schedule_delete` and `/schedule`. Six rules (`after_seconds`, `at`, `every_seconds`, `daily`, `weekly`, `cron`), wall-clock rules in an explicit IANA zone with DSH's gap-skip and earlier-overlap behavior, latest-only catch-up after downtime, in-place updates that keep id and history, saved delivery history with a retention window and cap, and `schedule: false` to turn it off. Due reminders go through the notice outbox, wake an idle session even under `completionDelivery: "quiet"`, and ride the current run otherwise. Reminders are stored one file per session under `~/.pi/agent/pi-dsh/schedule/` and fire only while that session runs. Zone arithmetic is built on `Intl` (no new dependency) and was cross-checked against the Temporal polyfill DSH uses over about 1.2 million zone probes and 370,000 rule comparisons.
