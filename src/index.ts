@@ -58,6 +58,8 @@ interface Config {
   jobKillGraceMs: number;
   /** When above zero, a background job's completion notice carries the last N characters of its output (0 = notice only). */
   jobNoticeTailChars?: number;
+  /** Block tool calls beyond this many within one assistant message (nested sub-calls excluded); 0 = unlimited. */
+  maxToolCallsPerMessage?: number;
   /** PTC resource limits (dsh ptc-runtime-node maxOutputBytes, maxPendingCalls, maxMessageBytes). */
   ptcMaxOutputBytes?: number; ptcMaxPendingCalls?: number; ptcMaxMessageBytes?: number; ptcGraceMs?: number;
   /** Workflow script caps (dsh workflow-ptc maxTotalAgents, maxItemsPerCall). */
@@ -133,6 +135,8 @@ function install(pi: any, options: PiDshOptions) {
   let wakeRequested = false;
   /** Outcome of the latest turn; an aborted or failed run must not wake itself for stragglers. */
   let lastOutcome: string | undefined;
+  /** Tool calls issued by the current assistant message, for the per-message budget. */
+  let callsThisTurn = 0;
   let pendingGoalRound: RoundIdentity | undefined;
   /** Rounds that failed the fence at turn start, by roundKey, with the reason; their prompts are replaced in every request. */
   const withdrawnRounds = new Map<string, string>();
@@ -302,6 +306,7 @@ function install(pi: any, options: PiDshOptions) {
   });
   pi.on("turn_start", async (_e: any, ctx: any) => {
     remember(ctx);
+    callsThisTurn = 0;
     // A requested goal round counts only once its turn actually starts (admission), and only while it still owns the goal.
     const round = pendingGoalRound;
     if (round !== undefined) {
@@ -363,6 +368,13 @@ function install(pi: any, options: PiDshOptions) {
     if (reminder) notify(reminder, "pi-dsh/repeat-reminder", "repeat-reminder");
     const capMs = Math.min(resolveToolTimeoutMs(e.toolName, config) ?? 600_000, 600_000);
     for (const { field, capped } of timeoutFieldCaps(e.input, capMs)) e.input[field] = capped;
+    const budget = config.maxToolCallsPerMessage ?? 0;
+    if (budget > 0 && !e.parentToolCallId) {
+      callsThisTurn += 1;
+      if (callsThisTurn > budget) {
+        return { block: true, reason: `TOOL_CALL_BUDGET: this message issued more than ${budget} tool calls (this is #${callsThisTurn}); it was not run. Re-issue the calls you still need in a smaller batch.` };
+      }
+    }
     if ((e.toolName === "edit" || e.toolName === "write") && typeof e.input?.path === "string") {
       const path = resolvePath(ctx, e.input.path);
       let exists = true;

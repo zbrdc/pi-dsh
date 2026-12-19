@@ -54,3 +54,18 @@ test("a promoted foreground command announces its completion with the exit code 
   assert.match(notice, /finished \[status: completed, exit code 0\]/);
   assert.match(notice, /late-output/, "the notice carries the output tail when configured");
 });
+
+test("a message that exceeds the per-message tool-call budget has the surplus calls blocked", async (t) => {
+  const h = await createHarness({ config: { maxToolCallsPerMessage: 2 } });
+  t.after(() => h.dispose());
+  h.faux.setResponses([
+    fauxAssistantMessage([1, 2, 3, 4].map((i) => fauxToolCall("bash", { command: `echo n${i}` }))),
+    fauxAssistantMessage("done"),
+  ]);
+  await h.session.prompt("run four");
+  const results = h.events.filter((e) => e.type === "message_end" && e.message?.role === "toolResult").map((e) => e.message);
+  assert.equal(results.length, 4);
+  assert.deepEqual(results.map((r) => r.isError), [false, false, true, true]);
+  assert.match(JSON.stringify(results[2].content), /TOOL_CALL_BUDGET/);
+  assert.match(JSON.stringify(results[0].content), /n1/);
+});
