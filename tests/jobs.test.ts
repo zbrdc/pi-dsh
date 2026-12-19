@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { JobRegistry } from "../src/jobs.ts";
@@ -90,4 +90,18 @@ test("session teardown marks running jobs as ended with the session", async () =
   const [snap] = jobs.list("s");
   assert.equal(snap?.id, id);
   assert.equal(snap?.detail, "session ended");
+});
+
+test("a durable job keeps a here-document terminator that ends the command", async () => {
+  const outFile = join(scratch, "heredoc.out");
+  const exitFile = join(scratch, "heredoc.exit");
+  writeFileSync(outFile, ""); writeFileSync(exitFile, "");
+  // Models end such commands with the terminator and no trailing newline.
+  const command = "cat <<'EOF'\nhello from the here-document\nEOF";
+  const { exitCode } = await runShellJob({ command, cwd: scratch, signal: new AbortController().signal, append: () => undefined, outFile, exitFile });
+  const output = readFileSync(outFile, "utf8");
+  assert.equal(exitCode, 0);
+  assert.equal(readFileSync(exitFile, "utf8"), "0", "the wrapper's exit-file write must run");
+  assert.equal(output, "hello from the here-document\n");
+  assert.doesNotMatch(output, /delimited by end-of-file|syntax error/);
 });

@@ -356,9 +356,13 @@ export function runShellJob(opts: {
     if (sandboxed && !opts.sandboxRunner?.length && !existsSync("/usr/bin/bwrap")) { reject(new Error("sandbox-unavailable: bubblewrap not found at /usr/bin/bwrap")); return; }
     if (sandboxed && !probeSandboxRunner(opts.sandboxRunner, opts.cwd)) { reject(new Error(`sandbox-unavailable: runner ${runner[0]} failed its functional probe (fails closed, command not run unconfined)`)); return; }
     // Durable mode: the shell itself writes output/exit files, so a detached job
-    // keeps producing evidence after the pi process dies.
+    // keeps producing evidence after the pi process dies. The closing parenthesis
+    // goes on its own line: when the command ends with a here-document terminator
+    // (which models emit without a trailing newline), appending " ) > ..." on that
+    // line hides the terminator from bash, which then rejects the whole script
+    // and never reaches the exit-file write.
     const command = opts.outFile && opts.exitFile
-      ? `( ${opts.command} ) > ${JSON.stringify(opts.outFile)} 2>&1; printf %s $? > ${JSON.stringify(opts.exitFile)}`
+      ? `( ${opts.command}\n ) > ${JSON.stringify(opts.outFile)} 2>&1; printf %s $? > ${JSON.stringify(opts.exitFile)}`
       : opts.command;
     const proc = sandboxed
       ? spawn(runner[0] as string, [...runner.slice(1), ...bwrapArgs(opts.sandboxMode as SandboxMode, opts.cwd), shell, "-c", command], { cwd: opts.cwd, stdio: ["ignore", "pipe", "pipe"], detached: true })
