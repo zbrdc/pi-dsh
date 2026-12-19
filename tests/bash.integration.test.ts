@@ -19,3 +19,19 @@ test("Escape kills a foreground bash command instead of waiting for it", async (
   assert.equal(result?.isError, true);
   assert.match(JSON.stringify(result?.result), /command aborted/);
 });
+
+test("a command the shell rejects before running is an error result, not a clean success", async (t) => {
+  const h = await createHarness();
+  t.after(() => h.dispose());
+  h.faux.setResponses([
+    fauxAssistantMessage([fauxToolCall("bash", { command: "if true; then echo SHOULD_NOT_PRINT", description: "unterminated shell" })]),
+    fauxAssistantMessage("done"),
+  ]);
+  await h.session.prompt("run a broken command");
+  const result = h.events.find((e) => e.type === "tool_execution_end");
+  assert.equal(result?.isError, true, "no exit file means the command never ran");
+  const body = JSON.stringify(result?.result);
+  assert.match(body, /exit file not written/);
+  assert.match(body, /syntax error/);
+  assert.doesNotMatch(body, /SHOULD_NOT_PRINT/);
+});

@@ -637,9 +637,16 @@ function install(pi: any, options: PiDshOptions) {
           await runShellJob({ command, cwd, signal: h.signal, append: (t) => h.append(t), sandboxMode, shell, outFile, exitFile, sandboxRunner: config.sandboxRunnerCommand, killGraceMs: config.jobKillGraceMs });
         } finally { clearInterval(poll); }
         try { const body = readFileSync(outFile, "utf8"); if (body.length > offset) h.append(body.slice(offset)); } catch { /* gone */ }
-        let code = "0";
-        try { code = readFileSync(exitFile, "utf8").trim(); } catch { /* killed before writing */ }
-        if (code !== "0" && code !== "") h.append(`\n[exit code: ${code}]\n`);
+        let code: string | undefined;
+        try { code = readFileSync(exitFile, "utf8").trim(); } catch { /* not written */ }
+        if (code === undefined || code === "") {
+          // Only a killed job may lack its exit file. Otherwise the wrapper never
+          // reached its own exit-code write (the shell rejected the script), and a
+          // default of "0" would report a failed command as a clean success.
+          if (h.signal.aborted) return {};
+          throw new Error("exit file not written: the shell never reached the exit-code write (syntax error or parse failure), so the command did not run as written");
+        }
+        if (code !== "0") h.append(`\n[exit code: ${code}]\n`);
         return {};
       },
     });
@@ -672,7 +679,9 @@ function install(pi: any, options: PiDshOptions) {
         return errText(`${r.text.replace(/\n\[status: \w+\]$/, "")}\n[command aborted]`.trim());
       }
       if (r.job.status === "running") return text(`${r.text}\n[command still running as background job ${jobId}; read it with job_output]`);
-      return text(r.text.replace(/\n\[status: \w+\]$/, ""));
+      const body = r.text.replace(/\n\[status: \w+\]$/, "");
+      // A failed job means the wrapper itself failed (no exit code was recorded); the model must not read it as success.
+      return r.job.status === "failed" ? errText(body) : text(body);
     },
   });
   pi.registerTool({
