@@ -1,6 +1,6 @@
 /** Unified background-job registry (dsh ctx.jobs): one registry for bash, PTY sends,
  * subagent activations, and workflow runs. Process-local, as in dsh jobs-local. */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync, type Dirent } from "node:fs";
 import { join } from "node:path";
 import { OutputRing } from "./core.ts";
 
@@ -167,19 +167,60 @@ export class JobRegistry {
   }
 }
 
-/** Delete regular files under `dir` (two levels: the registry keeps one directory per owner) whose mtime is older than `cutoffMs`; returns how many were removed. */
+const JOB_FILE = /\.(json|log|out|exit)$/;
+/** A pi-dsh-owned durable path (<any>/.pi-dsh/jobs/<file>), the only kind a snapshot may take with it. */
+const OWNED_JOB_FILE = /[\\/]\.pi-dsh[\\/]jobs[\\/][^\\/]+$/;
+function mtimeMsOr(path: string): number | undefined { try { return statSync(path).mtimeMs; } catch { return undefined; } }
+function unlinkIfPresent(path: string): boolean { try { unlinkSync(path); return true; } catch { return false; } }
+
+/** Delete the durable job files under `dir` (two levels: the registry keeps one directory per owner) of
+ * jobs that finished before `cutoffMs`; returns how many files were removed. Snapshots age by their
+ * `finishedAt` (mtime when unreadable) and take their recorded `.out`/`.exit` pair and `.log` mirror with
+ * them; a `.log` ages with its snapshot. A job that may still be running is kept whole: an `.out` without
+ * its `.exit` (never settled), a `running` snapshot, and its `.log`. */
 export function sweepJobFiles(dir: string, cutoffMs: number): number {
   let removed = 0;
-  const visit = (current: string, depth: number) => {
-    let entries;
+  const visit = (current: string, depth: number): void => {
+    let entries: Dirent[];
     try { entries = readdirSync(current, { withFileTypes: true }); } catch { return; }
+    const snapshots = new Map<string, { finishedAt?: number; status?: string; outFile?: string; exitFile?: string }>();
+    // Settle times are read before anything is unlinked: a pair's .exit must still be visible when its .out is judged.
+    const settledAt = new Map<string, number | undefined>();
     for (const entry of entries) {
       const full = join(current, entry.name);
       if (entry.isDirectory()) { if (depth < 2) visit(full, depth + 1); continue; }
       if (!entry.isFile()) continue;
-      try {
-        if (statSync(full).mtimeMs < cutoffMs) { unlinkSync(full); removed++; }
-      } catch { /* removed concurrently or unreadable: skip */ }
+      if (entry.name.endsWith(".exit")) settledAt.set(entry.name.slice(0, -".exit".length), mtimeMsOr(full));
+      if (!entry.name.endsWith(".json")) continue;
+      const stem = entry.name.slice(0, -".json".length);
+      let snap: { snap?: { finishedAt?: number; status?: string; outFile?: string; exitFile?: string } } | undefined;
+      try { snap = JSON.parse(readFileSync(full, "utf8")); } catch { /* judged by mtime below */ }
+      const record = snap?.snap;
+      snapshots.set(stem, record ?? {});
+      if (record?.status === "running" && !(record.exitFile && existsSync(record.exitFile))) continue;
+      const age = record?.finishedAt ?? mtimeMsOr(full);
+      if (age === undefined || age >= cutoffMs) continue;
+      if (!unlinkIfPresent(full)) continue;
+      removed++;
+      for (const recorded of [record?.outFile, record?.exitFile]) if (recorded && OWNED_JOB_FILE.test(recorded) && unlinkIfPresent(recorded)) removed++;
+    }
+    for (const entry of entries) {
+      const full = join(current, entry.name);
+      if (!entry.isFile()) continue;
+      const match = JOB_FILE.exec(entry.name);
+      if (!match || match[1] === "json") continue;
+      const stem = entry.name.slice(0, -match[0].length);
+      if (match[1] === "out" || match[1] === "exit") {
+        // A pair ages by its exit file: it is written when the job settles, and without it the job may still run.
+        const settled = settledAt.get(stem);
+        if (settled === undefined || settled >= cutoffMs) continue;
+      } else {
+        const snap = snapshots.get(stem);
+        if (snap?.status === "running" && !(snap.exitFile && existsSync(snap.exitFile))) continue;
+        const age = snap?.finishedAt ?? mtimeMsOr(full);
+        if (age === undefined || age >= cutoffMs) continue;
+      }
+      if (unlinkIfPresent(full)) removed++;
     }
   };
   visit(dir, 0);

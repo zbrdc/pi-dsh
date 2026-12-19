@@ -11,7 +11,7 @@ All notable changes to pi-dsh will be documented in this file.
 - `maxToolCallsPerMessage` (default 0): blocks tool calls beyond the budget within one assistant message with `TOOL_CALL_BUDGET`, after a 301-call runaway message.
 - `fsReobserveAfterOwnJobs` (default false): re-hashes observed files after the agent's own bash job settles, so only external changes trip `FS_STALE_VERSION` (1,985 blocks).
 - `maxRules` / `maxRuleChars`: configurable `rules_write` caps (defaults unchanged at 20 and 400; 33% of `rules_write` calls failed on them).
-- `jobRetentionDays` (default 0): session start deletes durable job and snapshot files older than N days (294,410 files / 1.6 GB had accumulated under one workspace).
+- `jobRetentionDays` (default 0): session start deletes the durable job and snapshot files of jobs that finished more than N days ago, before the registry is restored (294,410 files / 1.6 GB had accumulated under one workspace); a job that never settled is kept because it may still be running.
 
 ## 0.5.0 - 2026-10-23
 

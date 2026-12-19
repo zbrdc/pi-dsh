@@ -117,16 +117,55 @@ test("a job that outlives its foreground wait still announces completion", async
   assert.deepEqual(settled, [`${id}:completed:awaited=false`], "the settle notice must fire for a job nobody is waiting on");
 });
 
-test("the retention sweep removes only job files older than the cutoff, one owner directory deep", () => {
+const DAY = 86_400_000;
+const tenDaysAgo = new Date(Date.now() - 10 * DAY);
+function aged(path: string) { utimesSync(path, tenDaysAgo, tenDaysAgo); }
+function snapshot(dir: string, id: string, fields: Record<string, unknown>) {
+  const file = join(dir, `${id}.json`);
+  writeFileSync(file, JSON.stringify({ snap: { id, kind: "bash", label: id, status: "completed", startedAt: Date.now() - 10 * DAY, ...fields }, owner: "o" }));
+  return file;
+}
+
+test("the retention sweep removes only job files of jobs older than the cutoff, one owner directory deep", () => {
   const root = mkdtempSync(join(scratch, "sweep-"));
-  const old = new Date(Date.now() - 10 * 86_400_000);
-  writeFileSync(join(root, "bash-1.out"), "old"); utimesSync(join(root, "bash-1.out"), old, old);
-  writeFileSync(join(root, "bash-2.out"), "new");
+  const cutoff = Date.now() - 7 * DAY;
+  // Workspace pairs age by their exit file; a pair without one may still be running.
+  writeFileSync(join(root, "bash-1.out"), "old"); writeFileSync(join(root, "bash-1.exit"), "0"); aged(join(root, "bash-1.exit"));
+  writeFileSync(join(root, "bash-2.out"), "new"); writeFileSync(join(root, "bash-2.exit"), "0");
+  writeFileSync(join(root, "bash-3.out"), "quiet"); aged(join(root, "bash-3.out")); writeFileSync(join(root, "bash-3.exit"), "0"); // finished recently
+  writeFileSync(join(root, "bash-4.out"), "orphan"); aged(join(root, "bash-4.out")); // no exit file
   mkdirSync(join(root, "owner-1"));
-  writeFileSync(join(root, "owner-1", "bash-3.log"), "old"); utimesSync(join(root, "owner-1", "bash-3.log"), old, old);
-  writeFileSync(join(root, "owner-1", "bash-4.json"), "new");
-  const removed = sweepJobFiles(root, Date.now() - 7 * 86_400_000);
-  assert.equal(removed, 2);
-  assert.deepEqual(readdirSync(root).sort(), ["bash-2.out", "owner-1"]);
-  assert.deepEqual(readdirSync(join(root, "owner-1")), ["bash-4.json"]);
+  writeFileSync(join(root, "owner-1", "bash-5.log"), "old"); aged(join(root, "owner-1", "bash-5.log")); // no snapshot: by mtime
+  const removed = sweepJobFiles(root, cutoff);
+  assert.equal(removed, 3, "out and exit of bash-1, and bash-5.log; bash-4 (no exit file) is kept");
+  assert.deepEqual(readdirSync(root).sort(), ["bash-2.exit", "bash-2.out", "bash-3.exit", "bash-3.out", "bash-4.out", "owner-1"]);
+  assert.deepEqual(readdirSync(join(root, "owner-1")), []);
+});
+
+test("the sweep ages snapshots by finishedAt, keeps running jobs whole, and takes the recorded pair with them", () => {
+  const root = mkdtempSync(join(scratch, "sweep-registry-"));
+  const workspace = mkdtempSync(join(scratch, "ws-"));
+  const jobsDir = join(workspace, ".pi-dsh", "jobs");
+  mkdirSync(jobsDir, { recursive: true });
+  const cutoff = Date.now() - 7 * DAY;
+  const pair = (id: string) => {
+    const outFile = join(jobsDir, `${id}.out`); const exitFile = join(jobsDir, `${id}.exit`);
+    writeFileSync(outFile, "output"); writeFileSync(exitFile, "0");
+    return { outFile, exitFile };
+  };
+  // Finished long ago but rewritten recently (restore rewrites snapshots): still removed, pair removed with it.
+  const oldPair = pair("bash-old");
+  snapshot(root, "bash-old", { ...oldPair, finishedAt: Date.now() - 10 * DAY });
+  // Running with no exit file: kept whole however old its files look.
+  const runningPair = { outFile: join(jobsDir, "bash-run.out"), exitFile: join(jobsDir, "bash-run.exit") };
+  writeFileSync(runningPair.outFile, "so far"); aged(runningPair.outFile);
+  const runningSnap = snapshot(root, "bash-run", { ...runningPair, status: "running" }); aged(runningSnap); aged(runningPair.outFile);
+  writeFileSync(join(root, "bash-run.log"), "mirror"); aged(join(root, "bash-run.log"));
+  // Finished recently with an mtime long ago: kept, and its .log ages with it.
+  const recentSnap = snapshot(root, "bash-new", { finishedAt: Date.now() - DAY }); aged(recentSnap);
+  writeFileSync(join(root, "bash-new.log"), "mirror"); aged(join(root, "bash-new.log"));
+  const removed = sweepJobFiles(root, cutoff);
+  assert.equal(removed, 3, "the old snapshot and its out/exit pair");
+  assert.deepEqual(readdirSync(root).sort(), ["bash-new.json", "bash-new.log", "bash-run.json", "bash-run.log"]);
+  assert.deepEqual(readdirSync(jobsDir).sort(), ["bash-run.out"]);
 });
