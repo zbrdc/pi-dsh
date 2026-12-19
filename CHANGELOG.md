@@ -2,7 +2,7 @@
 
 All notable changes to pi-dsh will be documented in this file.
 
-## Unreleased
+## 0.6.0 - 2026-12-19
 
 - **Bash fix:** the durable job wrapper put its closing parenthesis on the command's last line, so a command ending with a here-document terminator (emitted without a trailing newline, as models do) lost the terminator; bash reported "here-document delimited by end-of-file" and "syntax error: unexpected end of file" and nothing ran (1,540 failed commands in 117 of 208 sessions, 2026-10-19 to 2026-12-18). The parenthesis now starts its own line.
 - **Interrupt fix:** `job_output` with `wait=true` and `bash_persistent`/`pwsh_persistent` ignored the tool call's abort signal, so Escape could not cut a wait of up to 600 s and the session looked hung until the timeout. All three now return at once on abort (`[wait aborted; the job keeps running…]` / `[command aborted; shell reset]`); an aborted wait releases the job so its completion notice still fires.
