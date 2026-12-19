@@ -26,14 +26,16 @@ export function validateTodos(raw: unknown, allowParallel: boolean): TodoItem[] 
 
 export const MAX_RULES = 20;
 export const MAX_RULE_CHARS = 400;
+/** A positive safe integer from config, else the fallback: the one acceptance rule for every numeric limit. */
+export function positiveIntOr(value: unknown, fallback: number): number {
+  return Number.isSafeInteger(value) && (value as number) > 0 ? (value as number) : fallback;
+}
 
 /** Validate a whole-list standing-rules replacement: trimmed, deduplicated, bounded. */
 export interface RuleLimits { maxRules?: number; maxRuleChars?: number }
 export function validateRules(raw: unknown, limits: RuleLimits = {}): string[] {
-  // Same acceptance as the other configurable limits: a positive safe integer, else the previous fixed cap.
-  const pick = (value: unknown, fallback: number) => (Number.isSafeInteger(value) && (value as number) > 0 ? (value as number) : fallback);
-  const maxRules = pick(limits.maxRules, MAX_RULES);
-  const maxRuleChars = pick(limits.maxRuleChars, MAX_RULE_CHARS);
+  const maxRules = positiveIntOr(limits.maxRules, MAX_RULES);
+  const maxRuleChars = positiveIntOr(limits.maxRuleChars, MAX_RULE_CHARS);
   if (!Array.isArray(raw)) throw new Error("rules must be an array of strings");
   const out: string[] = [];
   for (const item of raw) {

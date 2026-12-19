@@ -1,5 +1,6 @@
 /** Host side of workflow scripts: the limits and the prelude that loads the guest helpers into the PTC child. */
 import { dirname, join } from "node:path";
+import { positiveIntOr } from "./core.ts";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 export interface WorkflowLimits { maxTotalAgents: number; maxItemsPerCall: number }
@@ -10,7 +11,7 @@ const GUEST_URL = pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), "w
 
 /** Positive integers from config, else the default. */
 export function workflowLimitsFrom(config: Partial<WorkflowLimits>): WorkflowLimits {
-  const pick = (value: unknown, fallback: number) => (Number.isSafeInteger(value) && (value as number) > 0 ? (value as number) : fallback);
+  const pick = positiveIntOr;
   return {
     maxTotalAgents: pick(config.maxTotalAgents, DEFAULT_WORKFLOW_LIMITS.maxTotalAgents),
     maxItemsPerCall: pick(config.maxItemsPerCall, DEFAULT_WORKFLOW_LIMITS.maxItemsPerCall),
@@ -26,4 +27,4 @@ export function workflowProgram(script: string, meta: unknown, args: unknown, li
 }
 
 /** A positive integer from config, else dsh's 5000 ms. */
-export const workflowSyncTimeoutFrom = (value: unknown): number => (Number.isSafeInteger(value) && (value as number) > 0 ? (value as number) : 5000);
+export const workflowSyncTimeoutFrom = (value: unknown): number => positiveIntOr(value, 5000);

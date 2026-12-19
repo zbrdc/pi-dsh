@@ -12,7 +12,7 @@ All notable changes to pi-dsh will be documented in this file.
 - `fsReobserveAfterOwnJobs` (default false): re-hashes every observed file after any of the agent's own bash jobs settles, so its own formatter, `sed`, or `git` steps stop tripping `FS_STALE_VERSION` (1,985 blocks). Trade-off: an external change made before that job settled is accepted as fresh too, so the stale-version guard then covers only the window since the latest own bash job.
 - `maxRules` / `maxRuleChars`: configurable `rules_write` caps (defaults unchanged at pi-dsh's previous fixed 20 and 400; only a positive integer is honoured; 33% of `rules_write` calls failed on them).
 - `jobRetentionDays` (default 0): session start deletes the durable job and snapshot files of jobs that finished more than N days ago, before the registry is restored (294,410 files / 1.6 GB had accumulated under one workspace); a job that never settled is kept because it may still be running.
-- `jobNoticeTailChars` is capped at 64 KiB and only the end of the output file is read; the error for a command without an exit status no longer asserts that nothing ran (the shell can also have died mid-run); `pwsh` returns an error result for a rejected command like `bash` does, and documents `timeout`.
+- `jobNoticeTailChars` is capped at 65,536 characters and only the end of the output file is read; the error for a command without an exit status no longer asserts that nothing ran (the shell can also have died mid-run); `pwsh` returns an error result for a rejected command like `bash` does, and documents `timeout`.
 
 ## 0.5.0 - 2026-10-23
 

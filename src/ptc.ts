@@ -5,7 +5,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { assertLosslessJson, bwrapArgs, type SandboxMode } from "./core.ts";
+import { assertLosslessJson, bwrapArgs, positiveIntOr, type SandboxMode } from "./core.ts";
 import { probeSandboxRunner } from "./terminal.ts";
 
 export type PtcBindings = Record<string, Record<string, (args: any) => Promise<any>>>;
@@ -35,7 +35,7 @@ export const DEFAULT_PTC_LIMITS: PtcLimits = { maxOutputBytes: 67_108_864, maxPe
 
 /** Positive integers from config, else the dsh defaults. */
 export function ptcLimitsFrom(config: Partial<PtcLimits>): PtcLimits {
-  const pick = (value: unknown, fallback: number) => (Number.isSafeInteger(value) && (value as number) > 0 ? (value as number) : fallback);
+  const pick = positiveIntOr;
   return {
     maxOutputBytes: pick(config.maxOutputBytes, DEFAULT_PTC_LIMITS.maxOutputBytes),
     maxPendingCalls: pick(config.maxPendingCalls, DEFAULT_PTC_LIMITS.maxPendingCalls),

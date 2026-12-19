@@ -180,7 +180,9 @@ export function readTail(path: string, maxChars: number): string {
     const wanted = Math.min(size, maxChars * 4);
     const buf = Buffer.alloc(wanted);
     fd = openSync(path, "r");
-    const n = readSync(fd, buf, 0, wanted, size - wanted);
+    let n = 0;
+    // read(2) may return fewer bytes than asked (FUSE, NFS): keep reading until the window is full or the file ends.
+    while (n < wanted) { const k = readSync(fd, buf, n, wanted - n, size - wanted + n); if (k === 0) break; n += k; }
     // A read that starts inside a multi-byte character begins with continuation bytes; drop them.
     let start = 0;
     while (start < n && (buf[start] & 0xc0) === 0x80) start++;
@@ -193,6 +195,14 @@ const JOB_FILE = /\.(json|log|out|exit)$/;
 const OWNED_JOB_FILE = /[\\/]\.pi-dsh[\\/]jobs[\\/][^\\/]+$/;
 function mtimeMsOr(path: string): number | undefined { try { return statSync(path).mtimeMs; } catch { return undefined; } }
 function unlinkIfPresent(path: string): boolean { try { unlinkSync(path); return true; } catch { return false; } }
+interface SettledRecord { finishedAt?: number; status?: string; exitFile?: unknown }
+/** When the job settled, for the cutoff: `finishedAt`, else the mtime of its exit file (a snapshot still marked
+ * running whose job has finished), else the file's own mtime. Undefined while the job may still be running. */
+function settleAge(record: SettledRecord | undefined, file: string): number | undefined {
+  const exitMtime = typeof record?.exitFile === "string" ? mtimeMsOr(record.exitFile) : undefined;
+  if (record?.status === "running" && exitMtime === undefined) return undefined;
+  return record?.finishedAt ?? exitMtime ?? mtimeMsOr(file);
+}
 
 /** Delete the durable job files under `dir` (two levels: the registry keeps one directory per owner) of
  * jobs that finished before `cutoffMs`; returns how many files were removed. Snapshots age by their
@@ -204,7 +214,7 @@ export function sweepJobFiles(dir: string, cutoffMs: number): number {
   const visit = (current: string, depth: number): void => {
     let entries: Dirent[];
     try { entries = readdirSync(current, { withFileTypes: true }); } catch { return; }
-    const snapshots = new Map<string, { finishedAt?: number; status?: string; outFile?: string; exitFile?: string }>();
+    const snapshots = new Map<string, SettledRecord & { outFile?: unknown }>();
     // Settle times are read before anything is unlinked: a pair's .exit must still be visible when its .out is judged.
     const settledAt = new Map<string, number | undefined>();
     for (const entry of entries) {
@@ -214,16 +224,16 @@ export function sweepJobFiles(dir: string, cutoffMs: number): number {
       if (entry.name.endsWith(".exit")) settledAt.set(entry.name.slice(0, -".exit".length), mtimeMsOr(full));
       if (!entry.name.endsWith(".json")) continue;
       const stem = entry.name.slice(0, -".json".length);
-      let snap: { snap?: { finishedAt?: number; status?: string; outFile?: string; exitFile?: string } } | undefined;
+      let snap: { snap?: SettledRecord & { outFile?: unknown } } | undefined;
       try { snap = JSON.parse(readFileSync(full, "utf8")); } catch { /* judged by mtime below */ }
       const record = snap?.snap;
       snapshots.set(stem, record ?? {});
-      if (record?.status === "running" && !(record.exitFile && existsSync(record.exitFile))) continue;
-      const age = record?.finishedAt ?? mtimeMsOr(full);
+      const age = settleAge(record, full);
       if (age === undefined || age >= cutoffMs) continue;
       if (!unlinkIfPresent(full)) continue;
       removed++;
-      for (const recorded of [record?.outFile, record?.exitFile]) if (recorded && OWNED_JOB_FILE.test(recorded) && unlinkIfPresent(recorded)) removed++;
+      // Only pi-dsh-owned paths: a record is data, never a licence to unlink anywhere.
+      for (const recorded of [record?.outFile, record?.exitFile]) if (typeof recorded === "string" && OWNED_JOB_FILE.test(recorded) && unlinkIfPresent(recorded)) removed++;
     }
     for (const entry of entries) {
       const full = join(current, entry.name);
@@ -236,9 +246,8 @@ export function sweepJobFiles(dir: string, cutoffMs: number): number {
         const settled = settledAt.get(stem);
         if (settled === undefined || settled >= cutoffMs) continue;
       } else {
-        const snap = snapshots.get(stem);
-        if (snap?.status === "running" && !(snap.exitFile && existsSync(snap.exitFile))) continue;
-        const age = snap?.finishedAt ?? mtimeMsOr(full);
+        // The mirror ages with its snapshot (same settle time), or by mtime when no snapshot is left.
+        const age = settleAge(snapshots.get(stem), full);
         if (age === undefined || age >= cutoffMs) continue;
       }
       if (unlinkIfPresent(full)) removed++;

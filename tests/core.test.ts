@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { validateRules, MAX_RULES, MAX_RULE_CHARS, validateTodos, RepeatTracker, spillText, pruneText, assertLosslessJson, OutputRing, newGoal, applyBlocker, generateSdk, canonical, normalizeStructured, captureStructuredSubmission, renderTaskControlSection, jsonSchemaToTs, Semaphore, completedTurnCut, bwrapArgs, resolveToolTimeoutMs, timeoutFieldCaps, fuseSignal, ToolWatchdog, tmuxSessionName, tmuxSendKeysChunks, parseOutputSchema, modelRouteAllowed, roundFenceFailure, roundKey } from "../src/core.ts";
+import { validateRules, MAX_RULES, MAX_RULE_CHARS, validateTodos, positiveIntOr, RepeatTracker, spillText, pruneText, assertLosslessJson, OutputRing, newGoal, applyBlocker, generateSdk, canonical, normalizeStructured, captureStructuredSubmission, renderTaskControlSection, jsonSchemaToTs, Semaphore, completedTurnCut, bwrapArgs, resolveToolTimeoutMs, timeoutFieldCaps, fuseSignal, ToolWatchdog, tmuxSessionName, tmuxSendKeysChunks, parseOutputSchema, modelRouteAllowed, roundFenceFailure, roundKey } from "../src/core.ts";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { JobRegistry } from "../src/jobs.ts";
 import { capLines, layoutColumns, renderAgentsWidget, renderDashboard, renderJobsWidget, renderStatusLine, renderTodoWidget } from "../src/ui.ts";
@@ -568,7 +568,7 @@ test("roundFenceFailure: a round owns the goal only while id, revision, state, a
   assert.equal(roundKey(round), "g1:3:2");
 });
 
-test("standing-rule caps follow the configured limits and default to the DSH values", () => {
+test("standing-rule caps follow the configured limits and default to pi-dsh's previous fixed caps", () => {
   const many = Array.from({ length: 30 }, (_, i) => `rule ${i}`);
   assert.equal(validateRules(many, { maxRules: 40 }).length, 30);
   assert.throws(() => validateRules(many), /at most 20 standing rules \(config: maxRules\)/);
@@ -578,4 +578,14 @@ test("standing-rule caps follow the configured limits and default to the DSH val
   assert.throws(() => validateRules(many, { maxRules: 0, maxRuleChars: -1 }), /at most 20 standing rules/);
   assert.throws(() => validateRules(many, { maxRules: "40" as unknown as number }), /at most 20 standing rules/, "a non-numeric JSON value is not a limit");
   assert.throws(() => validateRules(many, { maxRules: 2.5 }), /at most 20 standing rules/);
+});
+
+test("positiveIntOr accepts only a positive safe integer", () => {
+  assert.equal(positiveIntOr(5, 7), 5);
+  assert.equal(positiveIntOr(0, 7), 7);
+  assert.equal(positiveIntOr(-1, 7), 7);
+  assert.equal(positiveIntOr(2.5, 7), 7);
+  assert.equal(positiveIntOr("3", 7), 7);
+  assert.equal(positiveIntOr(Number.MAX_SAFE_INTEGER + 1, 7), 7);
+  assert.equal(positiveIntOr(undefined, 7), 7);
 });

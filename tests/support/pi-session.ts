@@ -37,6 +37,9 @@ export interface HarnessOptions {
   entries?: any[];
 }
 
+/** The agent directory (under the scratch HOME) the harness installs pi-dsh into. */
+export const harnessAgentDir = (): string => join(home, ".pi", "agent");
+
 /** Session with the pi-dsh extension loaded and no other resources. */
 export async function createHarness(options: HarnessOptions = {}) {
   const { faux, modelRuntime } = await createFauxModelRuntime();

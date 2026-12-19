@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createHarness, fauxAssistantMessage, fauxToolCall } from "./support/pi-session.ts";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createHarness, fauxAssistantMessage, fauxToolCall, harnessAgentDir } from "./support/pi-session.ts";
 
 test("Escape kills a foreground bash command instead of waiting for it", async (t) => {
   const h = await createHarness();
@@ -70,4 +73,29 @@ test("a message that exceeds the per-message tool-call budget has the surplus ca
   assert.match(JSON.stringify(results[2].content), /TOOL_CALL_BUDGET/);
   assert.match(JSON.stringify(results[0].content), /n1/);
   assert.match(JSON.stringify(results[5].content), /n6/);
+});
+
+test("session start removes the job files of jobs older than jobRetentionDays and keeps the rest", async (t) => {
+  const old = new Date(Date.now() - 10 * 86_400_000);
+  const oldCwd = mkdtempSync(join(tmpdir(), "pi-dsh-retention-ws-"));
+  const workspaceJobs = join(oldCwd, ".pi-dsh", "jobs");
+  mkdirSync(workspaceJobs, { recursive: true });
+  for (const [stem, date] of [["bash-old", old], ["bash-new", new Date()]] as const) {
+    writeFileSync(join(workspaceJobs, `${stem}.out`), "output"); writeFileSync(join(workspaceJobs, `${stem}.exit`), "0");
+    utimesSync(join(workspaceJobs, `${stem}.exit`), date, date);
+  }
+  const registry = join(harnessAgentDir(), "pi-dsh", "jobs", "other-owner");
+  mkdirSync(registry, { recursive: true });
+  writeFileSync(join(registry, "bash-gone.json"), JSON.stringify({ snap: { id: "bash-gone", kind: "bash", label: "gone", status: "completed", startedAt: old.getTime(), finishedAt: old.getTime() }, owner: "other-owner" }));
+  writeFileSync(join(registry, "bash-gone.log"), "mirror"); utimesSync(join(registry, "bash-gone.log"), old, old);
+  t.after(() => rmSync(oldCwd, { recursive: true, force: true }));
+  const h = await createHarness({ config: { jobRetentionDays: 1 }, cwd: oldCwd }); // session_start fires with the first prompt
+  t.after(() => h.dispose());
+  h.faux.setResponses([fauxAssistantMessage("done")]);
+  await h.session.prompt("hello");
+  assert.equal(existsSync(join(workspaceJobs, "bash-old.out")), false, "the old pair goes");
+  assert.equal(existsSync(join(workspaceJobs, "bash-old.exit")), false);
+  assert.equal(existsSync(join(workspaceJobs, "bash-new.out")), true, "a recent pair stays");
+  assert.equal(existsSync(join(registry, "bash-gone.json")), false, "an old snapshot of another owner goes");
+  assert.equal(existsSync(join(registry, "bash-gone.log")), false);
 });

@@ -180,10 +180,22 @@ test("the sweep ages snapshots by finishedAt, keeps running jobs whole, and take
   // Finished recently with an mtime long ago: kept, and its .log ages with it.
   const recentSnap = snapshot(root, "bash-new", { finishedAt: Date.now() - DAY }); aged(recentSnap);
   writeFileSync(join(root, "bash-new.log"), "mirror"); aged(join(root, "bash-new.log"));
+  writeFileSync(join(root, "bash-old.log"), "mirror"); // young mtime, but its snapshot is gone: follows it
+  // A record is data, not a licence: a path outside .pi-dsh/jobs survives its snapshot's removal.
+  const elsewhere = join(workspace, "elsewhere"); mkdirSync(elsewhere);
+  const foreign = { outFile: join(elsewhere, "x.out"), exitFile: join(elsewhere, "x.exit") };
+  writeFileSync(foreign.outFile, "keep"); writeFileSync(foreign.exitFile, "0");
+  snapshot(root, "bash-foreign", { ...foreign, finishedAt: Date.now() - 10 * DAY });
+  // Still marked running although the job finished: ages by its exit file, not by its start.
+  const latePair = pair("bash-late"); writeFileSync(latePair.outFile, "so far"); aged(latePair.outFile);
+  const lateSnap = snapshot(root, "bash-late", { ...latePair, status: "running" }); aged(lateSnap);
+  const earlyPair = pair("bash-early"); aged(earlyPair.outFile);
+  const earlySnap = snapshot(root, "bash-early", { ...earlyPair, status: "running" }); aged(earlySnap); aged(earlyPair.exitFile);
   const removed = sweepJobFiles(root, cutoff);
-  assert.equal(removed, 3, "the old snapshot and its out/exit pair");
-  assert.deepEqual(readdirSync(root).sort(), ["bash-new.json", "bash-new.log", "bash-run.json", "bash-run.log"]);
-  assert.deepEqual(readdirSync(jobsDir).sort(), ["bash-run.out"]);
+  assert.equal(removed, 8, "bash-old snapshot + pair + log, bash-foreign snapshot, bash-late kept, bash-early snapshot + pair");
+  assert.deepEqual(readdirSync(root).sort(), ["bash-late.json", "bash-new.json", "bash-new.log", "bash-run.json", "bash-run.log"]);
+  assert.deepEqual(readdirSync(jobsDir).sort(), ["bash-late.exit", "bash-late.out", "bash-run.out"], "the late job finished recently: its pair stays");
+  assert.deepEqual(readdirSync(elsewhere).sort(), ["x.exit", "x.out"], "nothing outside pi-dsh-owned paths is unlinked");
 });
 
 test("readTail returns only the end of a file and drops a partial leading character", () => {
@@ -195,4 +207,12 @@ test("readTail returns only the end of a file and drops a partial leading charac
   assert.equal(readTail(file, 10), "");
   assert.equal(readTail(join(scratch, "absent.txt"), 10), "");
   assert.equal(readTail(file, 0), "");
+  // A window that opens inside a 3-byte character yields no replacement character.
+  writeFileSync(file, "终".repeat(10_000));
+  const tail = readTail(file, 7);
+  assert.equal(tail, "终".repeat(7));
+  assert.ok(!tail.includes("\uFFFD"));
+  // Bounded by maxChars, not by the file.
+  writeFileSync(file, "y".repeat(1024 * 1024));
+  assert.equal(readTail(file, 65_536).length, 65_536);
 });

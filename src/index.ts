@@ -634,10 +634,10 @@ function install(pi: any, options: PiDshOptions) {
     let exit = "";
     if (snap.exitFile) { try { const code = readFileSync(snap.exitFile, "utf8").trim(); if (code) exit = `, exit code ${code}`; } catch { /* not written (killed or failed wrapper) */ } }
     let tail = "";
-    const keep = Math.min(config.jobNoticeTailChars ?? 0, NOTICE_TAIL_MAX_CHARS);
+    const keep = Math.min(Math.floor(config.jobNoticeTailChars ?? 0), NOTICE_TAIL_MAX_CHARS);
     if (keep > 0 && snap.outFile) {
       const body = readTail(snap.outFile, keep); // only the end of an unbounded .out is read, never the whole file
-      if (body) tail = `\nLast ${keep} characters of output:\n${body}`;
+      if (body) tail = `\nLast ${body.length} characters of output:\n${body}`;
     }
     notify(`background job ${snap.id} (${snap.kind}: ${snap.label}) finished [status: ${snap.status}${snap.detail ? ` (${snap.detail})` : ""}${exit}]. Read its output with job_output.${tail}`, "pi-dsh/job-complete");
   };
@@ -692,9 +692,9 @@ function install(pi: any, options: PiDshOptions) {
         let code: string | undefined;
         try { code = readFileSync(exitFile, "utf8").trim(); } catch { /* not written */ }
         if (code === undefined || code === "") {
-          // Only a killed job may lack its exit file. Otherwise the wrapper never
-          // reached its own exit-code write (the shell rejected the script), and a
-          // default of "0" would report a failed command as a clean success.
+          // A killed job may lack its exit file; otherwise the wrapper shell exited without
+          // recording a status (it rejected the script, or died mid-run), and a default of
+          // "0" would report that as a clean success.
           if (h.signal.aborted) return {};
           throw new Error("exit file not written: the shell exited without recording an exit status. Usually it rejected the whole command before running anything (a syntax error; its message is in the output above); it can also have died mid-run (out-of-memory kill, SIGKILL, full disk), so treat the output above as partial evidence and check before re-running.");
         }
