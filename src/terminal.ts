@@ -280,7 +280,8 @@ export class PersistentBash {
     this.terminals = terminals; this.owner = owner; this.cwd = cwd; this.shellName = shellName;
   }
 
-  run(command: string, timeoutMs = 300_000): Promise<{ text: string; exitCode: number | null; reset: boolean }> {
+  /** Run one command; `signal` (the tool call's abort) interrupts it, resets the shell, and reports `aborted`. */
+  run(command: string, timeoutMs = 300_000, signal?: AbortSignal): Promise<{ text: string; exitCode: number | null; reset: boolean; aborted?: boolean }> {
     const task = async () => {
       if (!this.session || !this.session.alive) {
         this.session = await this.terminals.open(this.owner, { cwd: this.cwd, label: `${this.shellName}-persistent`, shell: this.shellName });
@@ -288,12 +289,23 @@ export class PersistentBash {
         this.session.ring.readNew();
       }
       const s = this.session;
+      if (signal?.aborted) {
+        await this.terminals.close(this.owner, s.id).catch(() => undefined);
+        this.session = undefined;
+        return { text: "[command aborted before it started; shell reset]", exitCode: null, reset: true, aborted: true };
+      }
       const marker = `__PIDSH_DONE_${Math.random().toString(36).slice(2)}__`;
       const before = s.ring.all().length;
       const isPwsh = this.shellName.includes("pwsh") || this.shellName.includes("powershell");
       s.write(isPwsh ? `${command}\nWrite-Output "${marker}:$LASTEXITCODE"\n` : `${command}\necho ${marker}:$?\n`);
       const started = Date.now();
       while (Date.now() - started < timeoutMs) {
+        if (signal?.aborted) {
+          const out = s.ring.all().slice(before);
+          await this.terminals.close(this.owner, s.id).catch(() => undefined);
+          this.session = undefined;
+          return { text: `${cleanEcho(out, command, marker)}\n[command aborted; shell reset] The next call starts a fresh shell in the workspace.`, exitCode: null, reset: true, aborted: true };
+        }
         if (!s.alive) {
           const out = s.ring.all().slice(before);
           this.session = undefined;

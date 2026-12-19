@@ -128,12 +128,11 @@ export class JobRegistry {
       job.awaited = true;
       await this.waitForSettle(job, Math.min(opts.timeoutMs ?? 30_000, 600_000), opts.signal);
       // A caller that stopped waiting while the job still runs (a foreground command
-      // promoted past its timeout, or a job_output wait that ran out) no longer holds
-      // the result, so the settle notice must reach the model when the job ends.
-      // The aborted case stays awaited because the one caller that aborts a wait (the bash tool)
-      // kills the job next and a kill suppresses the notice anyway; a caller that aborts a wait
-      // without killing must release the job itself.
-      if (job.snap.status === "running" && !opts.signal?.aborted) job.awaited = false;
+      // promoted past its timeout, a job_output wait that ran out, or an aborted wait)
+      // no longer holds the result, so the settle notice must reach the model when the
+      // job ends. The bash tool kills the job right after an aborted wait and a kill
+      // suppresses the notice, so releasing here is right for every caller.
+      if (job.snap.status === "running") job.awaited = false;
     }
     let text = job.ring.readNew();
     if (job.snap.status !== "running" && job.snap.result !== undefined && !job.resultDelivered) {

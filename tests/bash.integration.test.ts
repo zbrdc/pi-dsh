@@ -99,3 +99,52 @@ test("session start removes the job files of jobs older than jobRetentionDays an
   assert.equal(existsSync(join(registry, "bash-gone.json")), false, "an old snapshot of another owner goes");
   assert.equal(existsSync(join(registry, "bash-gone.log")), false);
 });
+
+test("Escape interrupts a job_output wait at once and the job keeps running", async (t) => {
+  const h = await createHarness();
+  t.after(() => h.dispose());
+  h.faux.setResponses([
+    fauxAssistantMessage([fauxToolCall("bash", { command: "sleep 30", description: "long job", run_in_background: true })]),
+    // Reads the job id from the bash result, then blocks in job_output as the sessions in the report did.
+    (context: { messages: Array<{ role: string; content?: unknown }> }) => {
+      const started = context.messages.filter((m) => m.role === "toolResult").map((m) => JSON.stringify(m.content)).find((c) => /started background job/.test(c)) ?? "";
+      const jobId = /bash-[\w-]+/.exec(started)?.[0];
+      return Promise.resolve(fauxAssistantMessage([fauxToolCall("job_output", { job_id: jobId ?? "bash-missing", wait: true, timeout_ms: 600_000 })]));
+    },
+    fauxAssistantMessage([fauxToolCall("job_list", {})]),
+    fauxAssistantMessage("done"),
+  ]);
+  const run = h.session.prompt("start a long job and wait for it");
+  await h.until(() => h.events.some((e) => e.type === "tool_execution_start" && e.toolName === "job_output"), 10_000);
+  const started = Date.now();
+  await h.session.abort();
+  await run;
+  assert.ok(Date.now() - started < 10_000, "the abort waited for the job_output wait to time out");
+  const wait = h.events.filter((e) => e.type === "tool_execution_end").at(-1)!;
+  assert.equal(wait.isError, true);
+  assert.match(JSON.stringify(wait.result), /wait aborted; the job keeps running/);
+  // The job survived the aborted wait.
+  await h.session.prompt("list jobs");
+  await h.settled();
+  const listed = h.events.filter((e) => e.type === "tool_execution_end").at(-1)!;
+  assert.match(JSON.stringify(listed.result), /running/);
+});
+
+test("Escape interrupts a bash_persistent command", async (t) => {
+  const h = await createHarness();
+  t.after(() => h.dispose());
+  h.faux.setResponses([
+    fauxAssistantMessage([fauxToolCall("bash_persistent", { command: "sleep 30", timeout_ms: 600_000 })]),
+    fauxAssistantMessage("must not be requested after the abort"),
+  ]);
+  const started = Date.now();
+  const run = h.session.prompt("sleep in the persistent shell");
+  await h.until(() => h.events.some((e) => e.type === "tool_execution_start"));
+  await h.session.abort();
+  await run;
+  assert.ok(Date.now() - started < 10_000, "the abort waited for the command");
+  const result = h.events.find((e) => e.type === "tool_execution_end");
+  assert.equal(result?.isError, true);
+  assert.match(JSON.stringify(result?.result), /command aborted/);
+});
+

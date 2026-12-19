@@ -644,10 +644,14 @@ function install(pi: any, options: PiDshOptions) {
   pi.registerTool({
     name: "job_output", label: "Job output", description: "Read a background job's output since the previous read. wait=true blocks up to timeout_ms (capped) and leaves a running job alive.",
     parameters: Type.Object({ job_id: Type.String(), wait: Type.Optional(Type.Boolean()), timeout_ms: Type.Optional(Type.Number()) }),
-    async execute(_id: string, p: any, _s: unknown, _u: unknown, ctx: any) {
+    async execute(_id: string, p: any, signal: AbortSignal | undefined, _u: unknown, ctx: any) {
       remember(ctx);
-      try { const r = await jobs.output(p.job_id, owner, { wait: p.wait, timeoutMs: p.timeout_ms }); return text(r.text); }
-      catch (e) { return errText(`Error: ${e instanceof Error ? e.message : String(e)}`); }
+      // Escape must end the wait at once; the job itself is background work and keeps running.
+      try {
+        const r = await jobs.output(p.job_id, owner, { wait: p.wait, timeoutMs: p.timeout_ms, signal });
+        if (signal?.aborted && r.job.status === "running") return errText(`${r.text.replace(/\n\[status: \w+\]$/, "")}\n[wait aborted; the job keeps running: read it again with job_output]`.trim());
+        return text(r.text);
+      } catch (e) { return errText(`Error: ${e instanceof Error ? e.message : String(e)}`); }
     },
   });
   pi.registerTool({
@@ -742,11 +746,11 @@ function install(pi: any, options: PiDshOptions) {
     description: "Run a command in a persistent Bash shell. cwd, exported variables, and functions persist across calls for this agent. exit, timeout, or cancellation resets the shell. Interactive stdin is unsupported; use terminal tools for that.",
     parameters: Type.Object({ command: Type.String(), timeout_ms: Type.Optional(Type.Number()) }),
     executionMode: "sequential",
-    async execute(_id: string, p: any, _s: unknown, _u: unknown, ctx: any) {
+    async execute(_id: string, p: any, signal: AbortSignal | undefined, _u: unknown, ctx: any) {
       remember(ctx);
       persistentBash ??= new PersistentBash(terminals, owner, ctx.cwd);
-      const r = await persistentBash.run(p.command, p.timeout_ms ?? 300_000);
-      return text(r.text);
+      const r = await persistentBash.run(p.command, p.timeout_ms ?? 300_000, signal);
+      return r.aborted ? errText(r.text) : text(r.text); // Escape interrupts the command and resets the shell
     },
   });
 
@@ -839,12 +843,17 @@ function install(pi: any, options: PiDshOptions) {
         timeout: Type.Optional(Type.Number({ description: "Seconds this call waits before an unfinished command is promoted to its background job. Default 120, capped at 600. Pass seconds, not milliseconds." })),
         workdir: Type.Optional(Type.String()), run_in_background: Type.Optional(Type.Boolean()),
       }),
-      async execute(_id: string, p: any, _s: unknown, _u: unknown, ctx: any) {
+      async execute(_id: string, p: any, signal: AbortSignal | undefined, _u: unknown, ctx: any) {
         remember(ctx);
         const cwd = p.workdir ? resolvePath(ctx, p.workdir) : ctx.cwd;
         const jobId = startBashJob(p.command, cwd, p.description ?? "", config.sandboxMode, pwshBin);
         if (p.run_in_background) return text(`started background job ${jobId}`);
-        const r = await jobs.output(jobId, owner, { wait: true, timeoutMs: Math.min(Math.max(1, (p.timeout ?? 120)) * 1000, 600_000) });
+        const r = await jobs.output(jobId, owner, { wait: true, timeoutMs: Math.min(Math.max(1, (p.timeout ?? 120)) * 1000, 600_000), signal });
+        if (signal?.aborted) {
+          // Same as bash: Escape means stop, so a foreground command dies with the turn.
+          await jobs.kill(jobId, owner, "aborted").catch(() => undefined);
+          return errText(`${r.text.replace(/\n\[status: \w+\]$/, "")}\n[command aborted]`.trim());
+        }
         if (r.job.status === "running") return text(`${r.text}\n[still running as job ${jobId}]`);
         const body = r.text.replace(/\n\[status: \w+\]$/, "");
         return r.job.status === "failed" ? errText(body) : text(body); // same mapping as bash: no exit code recorded is not a success
@@ -855,10 +864,11 @@ function install(pi: any, options: PiDshOptions) {
       description: "Run a command in a persistent PowerShell session (state persists across calls).",
       parameters: Type.Object({ command: Type.String(), timeout_ms: Type.Optional(Type.Number()) }),
       executionMode: "sequential",
-      async execute(_id: string, p: any, _s: unknown, _u: unknown, ctx: any) {
+      async execute(_id: string, p: any, signal: AbortSignal | undefined, _u: unknown, ctx: any) {
         remember(ctx);
         persistentPwsh ??= new PersistentBash(terminals, owner, ctx.cwd, pwshBin);
-        return text((await persistentPwsh.run(p.command, p.timeout_ms ?? 300_000)).text);
+        const r = await persistentPwsh.run(p.command, p.timeout_ms ?? 300_000, signal);
+        return r.aborted ? errText(r.text) : text(r.text);
       },
     });
   }

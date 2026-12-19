@@ -216,3 +216,21 @@ test("readTail returns only the end of a file and drops a partial leading charac
   writeFileSync(file, "y".repeat(1024 * 1024));
   assert.equal(readTail(file, 65_536).length, 65_536);
 });
+
+test("an aborted wait releases the job, so its settle notice still fires", async () => {
+  const registry = new JobRegistry();
+  const settled: string[] = [];
+  registry.onSettle = (snap, info) => { settled.push(`${snap.id}:${snap.status}:awaited=${info.awaited}`); };
+  const id = registry.start({ kind: "bash", label: "slow", owner: "o", run: async () => { await sleep(1000); } });
+  const controller = new AbortController();
+  const waiting = registry.output(id, "o", { wait: true, timeoutMs: 10_000, signal: controller.signal });
+  await sleep(50);
+  controller.abort();
+  const started = Date.now();
+  const r = await waiting;
+  assert.ok(Date.now() - started < 500, "the aborted wait returned at once");
+  assert.equal(r.job.status, "running", "the job itself is untouched");
+  await sleep(1500);
+  assert.deepEqual(settled, [`${id}:completed:awaited=false`], "the notice must fire for a job nobody waits on any more");
+});
+
