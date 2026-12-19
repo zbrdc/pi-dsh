@@ -60,6 +60,8 @@ interface Config {
   jobNoticeTailChars?: number;
   /** Block tool calls beyond this many within one assistant message (nested sub-calls excluded); 0 = unlimited. */
   maxToolCallsPerMessage?: number;
+  /** Re-hash observed files after the agent's own bash job settles, so its formatter, sed, or git steps do not read as external staleness. */
+  fsReobserveAfterOwnJobs: boolean;
   /** PTC resource limits (dsh ptc-runtime-node maxOutputBytes, maxPendingCalls, maxMessageBytes). */
   ptcMaxOutputBytes?: number; ptcMaxPendingCalls?: number; ptcMaxMessageBytes?: number; ptcGraceMs?: number;
   /** Workflow script caps (dsh workflow-ptc maxTotalAgents, maxItemsPerCall). */
@@ -75,7 +77,7 @@ function loadConfig(): Config {
     ptcOnly: false, persistentPtc: false, maxActiveSubagents: 8, goalBlockedThreshold: 3,
     sandboxMode: "danger-full-access", maxParallelSubCalls: 10, completionDelivery: "wakeup", noticeCoalesceMs: 100,
     uiWidgets: true, toolTimeoutAction: "abort", durableTerminals: false,
-    maxSubagentDepth: 1, maxTeamMembers: 16, maxTeamTasks: 256, jobKillGraceMs: 3000, schedule: true,
+    maxSubagentDepth: 1, maxTeamMembers: 16, maxTeamTasks: 256, jobKillGraceMs: 3000, schedule: true, fsReobserveAfterOwnJobs: false,
   };
   try {
     const path = join(agentDir(), "pi-dsh.json");
@@ -249,6 +251,13 @@ function install(pi: any, options: PiDshOptions) {
   const hasControlState = () => Boolean(goal) || todos.some((t) => t.status !== "completed") || planActive || rules.length > 0;
   const persistGoal = () => { if (goal) pi.appendEntry(ENTRY.goal, goal); updateGoalWidget(); };
   const hashFile = async (path: string) => createHash("sha256").update(await readFile(path)).digest("hex");
+  /** Re-observe every read file after the agent's own shell job, so changes it made itself do not read as external staleness. */
+  const reobserveAll = async () => {
+    for (const path of [...observed.keys()]) {
+      const h = await hashFile(path).catch(() => undefined);
+      if (h === undefined) observed.delete(path); else observed.set(path, h);
+    }
+  };
   const resolvePath = (ctx: any, p: string) => (isAbsolute(p) ? p : resolve(ctx.cwd, p));
 
   function restore(ctx: any) {
@@ -600,7 +609,10 @@ function install(pi: any, options: PiDshOptions) {
   // ---- Jobs + bash ----
   jobs.onSettle = (snap, info) => {
     refreshUI();
-    if (info.owner !== owner || info.awaited || info.killRequested) return;
+    if (info.owner !== owner || info.awaited || info.killRequested) {
+      if (info.owner === owner && config.fsReobserveAfterOwnJobs && snap.kind === "bash" && snap.status !== "killed") void reobserveAll();
+      return;
+    }
     // The exit code and an optional output tail let the model judge the result without a
     // job_output round trip; the durable files are the same ones the job itself wrote.
     let exit = "";
@@ -611,6 +623,7 @@ function install(pi: any, options: PiDshOptions) {
       try { const body = readFileSync(snap.outFile, "utf8"); if (body) tail = `\nLast ${Math.min(keep, body.length)} characters of output:\n${body.slice(-keep)}`; } catch { /* not written */ }
     }
     notify(`background job ${snap.id} (${snap.kind}: ${snap.label}) finished [status: ${snap.status}${snap.detail ? ` (${snap.detail})` : ""}${exit}]. Read its output with job_output.${tail}`, "pi-dsh/job-complete");
+    if (config.fsReobserveAfterOwnJobs && snap.kind === "bash" && snap.status !== "killed") void reobserveAll();
   };
   pi.registerTool({
     name: "job_output", label: "Job output", description: "Read a background job's output since the previous read. wait=true blocks up to timeout_ms (capped) and leaves a running job alive.",
