@@ -44,7 +44,7 @@ Sandbox: `sandboxMode` is the standing mode for `bash`, Node `run_code`, and sub
 
 Bash jobs: the `bash` tool's `timeout` is in **seconds** (default 120, capped at 600; `job_output`'s `timeout_ms` is the exception). A foreground command that outlives it is promoted to its background job and, when that job ends, its completion notice carries the exit code (and, with `jobNoticeTailChars` above zero, the last N characters of output), so a promoted result is never silently lost. Every bash call writes a `.out`/`.exit` pair under `<workspace>/.pi-dsh/jobs/` and a snapshot under `~/.pi/agent/pi-dsh/jobs/`; set `jobRetentionDays` to have session start (before the registry is restored, synchronously) delete the files of jobs that finished more than that many days ago, in the session workspace's `.pi-dsh/jobs` and in the registry directory; a snapshot takes its recorded pair with it, and the files of a job that never wrote its exit status are kept because it may still be running. Jobs started with another `workdir` keep their own files unless their snapshot is removed. Here-documents may end the command with or without a trailing newline; a command the shell rejects before running comes back as an error result, never as a clean success.
 
-Session-error hardening (opt-in until qualified): `maxToolCallsPerMessage` blocks the surplus tool calls of a runaway assistant message with `TOOL_CALL_BUDGET`; `fsReobserveAfterOwnJobs` re-hashes read files after the agent's own bash job so its formatter, `sed`, or `git` steps stop tripping `FS_STALE_VERSION`; `maxRules`/`maxRuleChars` raise the standing-rule caps of `rules_write` (DSH defaults 20 and 400).
+Session-error hardening (opt-in until qualified): `maxToolCallsPerMessage` blocks the surplus tool calls of a runaway assistant message with `TOOL_CALL_BUDGET`; `fsReobserveAfterOwnJobs` re-hashes every read file after any of the agent's own bash jobs settles, so its formatter, `sed`, or `git` steps stop tripping `FS_STALE_VERSION` — at the cost that an external change made before that job settled (the case the guard exists for) is accepted too, so with the flag on the guard only covers the window since the latest own bash job; `maxRules`/`maxRuleChars` raise the standing-rule caps of `rules_write` (pi-dsh's previous fixed caps are 20 rules and 400 characters each; a value that is not a positive integer keeps the cap).
 
 Tool deadlines (DSH timeout-policy): set `toolTimeoutMs` per tool (and/or `defaultToolTimeoutMs`) in milliseconds. Nested calls through `run_code` get a real fused `AbortSignal` deadline. Top-level model-issued calls are watched: on deadline the turn is aborted (`toolTimeoutAction: "abort"`, default) or only announced (`"notify"`), and the result is stamped `TOOL_TIMEOUT` either way. Timeout-shaped inputs (`timeout`, `timeout_ms`, …) are capped at 600 s on every tool regardless. Tools with no configured limit are otherwise untouched.
 
@@ -117,8 +117,8 @@ Optional config at `~/.pi/agent/pi-dsh.json` (under `$PI_CODING_AGENT_DIR` when 
   "jobRetentionDays": 0,
   "maxToolCallsPerMessage": 0,
   "fsReobserveAfterOwnJobs": false,
-  "maxRules": null,
-  "maxRuleChars": null,
+  "maxRules": 20,
+  "maxRuleChars": 400,
   "ptcGraceMs": 3000,
   "ptcMaxOutputBytes": 67108864,
   "ptcMaxPendingCalls": 128,

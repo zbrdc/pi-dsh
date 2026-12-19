@@ -323,6 +323,7 @@
         "Update has no expected-record compare-and-set and no schedule_conflict result, because one process owns each session's file.",
         "No Automation tasks page, reminder catalog UI or archive admission; /schedule is a text view and the status line shows the active count.",
         "No time-context tool: the model is told your system zone in the schedule_create description and takes the date from Pi's prompt.",
+        "Deliberately more lenient than DSH's parseAtInput: `at` also accepts the local calendar object as a JSON-encoded string and an object time of HH:mm, because models serialize the object (69 of 75 failed schedule_create calls in the 2026-10-19..2026-12-18 session analysis); nothing DSH accepts changes meaning.",
         "Delegated children and external agent products never receive the tools (structural, not a subagent_session refusal).",
         "Zone offsets are sampled every 6 hours around a date rather than read from tzdata transitions. That is exact while no zone has two offset changes within 6 hours; across 420 zones from 1800 to 2200 (68,385 transitions) the closest pair is 237 hours apart, so only a future tzdata release could break it."
       ]

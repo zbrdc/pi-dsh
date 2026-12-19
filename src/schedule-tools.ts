@@ -33,8 +33,9 @@ const strict = { additionalProperties: false } as const;
 
 const atParam = Type.Union([
   Type.String(),
-  Type.Object({ date: Type.String(), time: Type.String(), time_zone: Type.String() }, strict),
-], { description: "Absolute target: an RFC 3339 date-time with offset, or a local date, time, and IANA time_zone." });
+  Type.Object({ date: Type.String({ description: "YYYY-MM-DD." }), time: Type.String({ description: "HH:mm or HH:mm:ss with optional 1-3 fractional digits, in time_zone." }), time_zone: Type.String({ description: ZONE_HINT }) }, strict),
+], { description: "Absolute target: an RFC 3339 date-time with offset, or the local calendar object (date, time, IANA time_zone). Pass the object itself; a JSON-encoded copy of it is also accepted." });
+
 const everyParam = Type.Number({ description: `Fixed-rate interval in whole seconds, at least ${MIN_EVERY_INTERVAL_SECONDS}, aligned to the creation time; changing it with schedule_update re-aligns it to the save time.` });
 const dailyParam = Type.Object({
   time: Type.String({ description: "HH:mm:ss with optional 1-3 fractional digits, for example 23:00:00." }),

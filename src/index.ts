@@ -63,9 +63,11 @@ interface Config {
   jobRetentionDays?: number;
   /** Block tool calls beyond this many within one assistant message (nested sub-calls excluded); 0 = unlimited. */
   maxToolCallsPerMessage?: number;
-  /** Re-hash observed files after the agent's own bash job settles, so its formatter, sed, or git steps do not read as external staleness. */
+  /** Re-hash every observed file after any of the agent's own bash jobs settles, so its formatter, sed, or git steps do not
+   * read as external staleness. Cost: an external change made before that job settled is accepted as fresh too, so the
+   * stale-version guard then only covers the window since the latest own bash job. */
   fsReobserveAfterOwnJobs: boolean;
-  /** Standing-rule caps (rules_write); unset keeps the DSH defaults of 20 rules and 400 characters each. */
+  /** Standing-rule caps (rules_write); unset or not a positive integer keeps pi-dsh's previous fixed caps of 20 rules and 400 characters each. */
   maxRules?: number; maxRuleChars?: number;
   /** PTC resource limits (dsh ptc-runtime-node maxOutputBytes, maxPendingCalls, maxMessageBytes). */
   ptcMaxOutputBytes?: number; ptcMaxPendingCalls?: number; ptcMaxMessageBytes?: number; ptcGraceMs?: number;
