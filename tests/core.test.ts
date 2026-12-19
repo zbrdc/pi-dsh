@@ -567,3 +567,11 @@ test("roundFenceFailure: a round owns the goal only while id, revision, state, a
   assert.match(roundFenceFailure({ ...goal, roundsStarted: 2 }, round) ?? "", /already started/);
   assert.equal(roundKey(round), "g1:3:2");
 });
+
+test("standing-rule caps follow the configured limits and default to the DSH values", () => {
+  const many = Array.from({ length: 30 }, (_, i) => `rule ${i}`);
+  assert.equal(validateRules(many, { maxRules: 40 }).length, 30);
+  assert.throws(() => validateRules(many), /at most 20 standing rules \(config: maxRules\)/);
+  assert.equal(validateRules(["x".repeat(500)], { maxRuleChars: 600 }).length, 1);
+  assert.throws(() => validateRules(["x".repeat(500)]), /exceeds 400 characters \(config: maxRuleChars\)/);
+});

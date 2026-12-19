@@ -62,6 +62,8 @@ interface Config {
   maxToolCallsPerMessage?: number;
   /** Re-hash observed files after the agent's own bash job settles, so its formatter, sed, or git steps do not read as external staleness. */
   fsReobserveAfterOwnJobs: boolean;
+  /** Standing-rule caps (rules_write); unset keeps the DSH defaults of 20 rules and 400 characters each. */
+  maxRules?: number; maxRuleChars?: number;
   /** PTC resource limits (dsh ptc-runtime-node maxOutputBytes, maxPendingCalls, maxMessageBytes). */
   ptcMaxOutputBytes?: number; ptcMaxPendingCalls?: number; ptcMaxMessageBytes?: number; ptcGraceMs?: number;
   /** Workflow script caps (dsh workflow-ptc maxTotalAgents, maxItemsPerCall). */
@@ -528,7 +530,7 @@ function install(pi: any, options: PiDshOptions) {
     parameters: Type.Object({ rules: Type.Array(Type.String()) }),
     async execute(_id: string, params: any, _sig: unknown, _upd: unknown, ctx: any) {
       remember(ctx);
-      try { rules = validateRules(params.rules); }
+      try { rules = validateRules(params.rules, { maxRules: config.maxRules, maxRuleChars: config.maxRuleChars }); }
       catch (e) { return errText(`Error: ${e instanceof Error ? e.message : String(e)}`); }
       pi.appendEntry(ENTRY.rules, rules);
       return text(`Updated standing rules: ${rules.length} active.`);

@@ -28,17 +28,20 @@ export const MAX_RULES = 20;
 export const MAX_RULE_CHARS = 400;
 
 /** Validate a whole-list standing-rules replacement: trimmed, deduplicated, bounded. */
-export function validateRules(raw: unknown): string[] {
+export interface RuleLimits { maxRules?: number; maxRuleChars?: number }
+export function validateRules(raw: unknown, limits: RuleLimits = {}): string[] {
+  const maxRules = limits.maxRules ?? MAX_RULES;
+  const maxRuleChars = limits.maxRuleChars ?? MAX_RULE_CHARS;
   if (!Array.isArray(raw)) throw new Error("rules must be an array of strings");
   const out: string[] = [];
   for (const item of raw) {
     if (typeof item !== "string") throw new Error("each rule must be a string");
     const rule = item.trim();
     if (!rule) throw new Error("rule must not be empty");
-    if (rule.length > MAX_RULE_CHARS) throw new Error(`rule exceeds ${MAX_RULE_CHARS} characters: ${rule.slice(0, 60)}…`);
+    if (rule.length > maxRuleChars) throw new Error(`rule exceeds ${maxRuleChars} characters (config: maxRuleChars): ${rule.slice(0, 60)}…`);
     if (!out.includes(rule)) out.push(rule);
   }
-  if (out.length > MAX_RULES) throw new Error(`at most ${MAX_RULES} standing rules; merge or drop some`);
+  if (out.length > maxRules) throw new Error(`at most ${maxRules} standing rules (config: maxRules); merge or drop some`);
   return out;
 }
 
